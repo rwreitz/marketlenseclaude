@@ -1,0 +1,64 @@
+VOO|Vanguard S&P 500 ETF|648.43|3|-71|-73|34|26|552||153|-113
+IVV|iShares Core S&P 500 ETF|708.49|3|-72|-73|34|25|551||153|-114
+SCHD|Schwab U.S. Dividend Equity ETF|34.02|-10|-56|-9|240|234|415||124|-76
+VUG|Vanguard Growth ETF|78.16|8|-83|-109|-39|-49|581||216|-183
+VGT|Vanguard Information Technology ETF|101.63|8|-106|-147|79|43|774||297|-248
+SOXX|iShares Semiconductor ETF|133.75|39|-139|-193|332|268|1387||550|-435
+XLV|Health Care Select Sector SPDR|179.46|-1|-50|70|159|180|359||172|-108
+XLY|Consumer Discretionary Select Sector SPDR|115.27|8|-47|21|-35|-37|348||205|-151
+XLP|Consumer Staples Select Sector SPDR|89.28|-7|-24|58|149|141|270||161|-108
+XLU|Utilities Select Sector SPDR|41.81|-25|-46|0|-21|-22|313||159|-178
+XLI|Industrial Select Sector SPDR|163.53|7|-44|-38|54|48|507||194|-162
+XLB|Materials Select Sector SPDR|49.86|2|-60|-12|99|127|230||191|-124
+XLRE|Real Estate Select Sector SPDR|43.57|5|-23|10|80|74|149||148|-118
+XLC|Communication Services Select Sector SPDR|110.98|13|22|-36|-57|-52|615||181|-168
+JEPI|JPMorgan Equity Premium Income ETF|55.23|2|-51|-23|-35|-38|15||105|-94
+AGG|iShares Core U.S. Aggregate Bond ETF|96.19|1|4|3|-37|-39|-12||45|-72
+BND|Vanguard Total Bond Market ETF|71.34|1|3|2|-37|-39|-12||44|-70
+IAU|iShares Gold Trust|69.88|8|-67|-132|-139|-123|822||301|-348
+VEA|Vanguard FTSE Developed Markets ETF|65.89|0|-58|-81|55|54|434||192|-138
+VXUS|Vanguard Total International Stock ETF|78.26|2|-62|-90|37|31|401||190|-147
+MTUM|iShares MSCI USA Momentum Factor ETF|63.92|-2|-77|-147|21|-1|734||318|-302
+QUAL|iShares MSCI USA Quality Factor ETF|52.56|3|-68|-45|59|55|494||140|-92
+VIG|Vanguard Dividend Appreciation ETF|238.88|1|-51|1|87|72|451||116|-83
+RSP|Invesco S&P 500 Equal Weight ETF|211.91|-2|-48|-14|106|97|419||127|-82
+FCNTX|Fidelity Contrafund|23.33|8|-136|-132|-40|-39|478||208|-180
+VFIAX|Vanguard 500 Index Admiral|653.54|3|-71|-72|34|26|552||154|-115
+AGTHX|American Funds Growth Fund of America A|82|13|-43|-60|19|-88|291||230|-207
+PRGFX|T. Rowe Price Growth Stock|96.85|15|-79|-112|-99|-216|128||257|-210
+FMAGX|Fidelity Magellan|11.87|11|-203|-213|-206|-209|-2||269|-264
+DODGX|Dodge & Cox Stock|17.33|-2|-55|-34|45|-18|183||143|-116
+VWELX|Vanguard Wellington|44.87|2|-46|-41|4|-87|78||140|-145
+FXAIX|Fidelity 500 Index|246.06|3|-71|-73|35|26|554||154|-115
+TRBCX|T. Rowe Price Blue Chip Growth|188.7|19|-78|-103|-103|-156|275||233|-205
+USO|United States Oil Fund|128.87|-55|-89|-177|863|827|990||517|-325
+UNG|United States Natural Gas Fund|11.26|-4|102|90|-82|-210|-444||598|-467
+DBC|Invesco DB Commodity Index Fund|28.73|-20|-68|-133|285|242|257||217|-165
+DBA|Invesco DB Agriculture Fund|26.06|-8|-11|-100|21|-16|209||113|-118
+GSG|iShares S&P GSCI Commodity-Indexed Trust|31.16|-28|-79|-146|351|340|588||267|-188
+PDBC|Invesco Optimum Yield Diversified Commodity|12.83|-22|-301|-351|-32|-69|-64||366|-369
+CPER|United States Copper Index Fund|32.49|-8|-139|-151|-71|-18|408||294|-216
+WEAT|Teucrium Wheat Fund|20.41|-11|-80|-220|22|-5|-317||248|-271
+CORN|Teucrium Corn Fund|16.87|-2|-29|-157|-49|-54|-233||174|-169
+SOYB|Teucrium Soybean Fund|26.33|-6|15|-49|204|156|-40||139|-104
+DBMF|iMGP DBi Managed Futures Strategy ETF|31.55|-4|-9|-13|124|90|172||133|-67
+KMLM|KraneShares Mount Lucas Managed Futures ETF|28.67|-17|-20|-69|105|71|-24||148|-96
+CTA|Simplify Managed Futures Strategy ETF|24.14|-31|-92|-203|-114|-93|-66||272|-260
+COM|Direxion Auspice Broad Commodity Strategy ETF|33.07|-3|-16|-67|118|110|182||100|-84
+UGA|United States Gasoline Fund|110.02|-52|-87|-204|782|704|875||418|-280
+BNO|United States Brent Oil Fund|55.45|-56|-56|-108|958|917|1100||502|-345
+FBTC|Fidelity Wise Origin Bitcoin Fund|40.4|-18|-377|-412|-470|-499|||469|-525
+GBTC|Grayscale Bitcoin Trust ETF|35.78|-18|-378|-414|-477|-505|134||468|-531
+ETHA|iShares Ethereum Trust ETF|32.45|-20|-310|-436|-518|-574|||596|-578
+BITO|ProShares Bitcoin ETF|12.31|-18|-380|-420|-494|-549|-717||470|-546
+BITB|Bitwise Bitcoin ETF|25.22|-16|-377|-412|-470|-499|||468|-525
+ARKB|ARK 21Shares Bitcoin ETF|15.4|-18|-377|-412|-470|-499|||467|-526
+BITW|Bitwise 10 Crypto Index Fund|30.17|-19|-360|-419|-487|-525|205||492|-546
+MSTR|Strategy Inc (bitcoin treasury)|60.16|-65|-508|-561|-604|-674|57||850|-693
+MARA|MARA Holdings (bitcoin miner)|4.64|-87|-394|-597|-483|-611|-701||915|-688
+RIOT|Riot Platforms (bitcoin miner)|16.47|-75|-99|-214|300|58|116||906|-587
+CLSK|CleanSpark (bitcoin miner)|4.585|-106|-336|-654|-547|-684|-504||951|-756
+HUT|Hut 8 (bitcoin miner)|55.92|-56|-84|-386|217|215|4531||1104|-655
+GLXY|Galaxy Digital|9.15|-82|-427|-621|-591|-690|||988|-733
+ETHE|Grayscale Ethereum Staking ETF|11.47|-20|-311|-439|-529|-584|-285||592|-586
+BLOK|Amplify Blockchain Technology ETF|42.29|-17|-183|-332|-257|-335|601||432|-389

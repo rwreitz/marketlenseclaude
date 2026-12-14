@@ -1,0 +1,13 @@
+const U='file://'+require('path').resolve(__dirname,'../dist/test.html');
+const {chromium}=require('playwright-core');
+(async()=>{const b=await chromium.launch({executablePath:(process.env.CHROME||'/usr/bin/google-chrome'),args:['--no-sandbox']});const p=await b.newPage({viewport:{width:1300,height:900}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.addInitScript(()=>{localStorage.setItem('ml.portfolio',JSON.stringify({start:100000,trades:[{id:'NVDA',side:'buy',qty:10,px:127.53,date:'2026-12-11',ts:Date.now()}]}));
+ window.__FAKEQ={name:'Test feed',available:async()=>true,fetch:async()=>{await new Promise(r=>setTimeout(r,500));return{date:'2026-12-14',quotes:{NVDA:{px:140,prev:127.53},BTC:{px:50000,prev:47335},SPY:{px:710,prev:705.29}}}}}});
+await p.goto(U+'#asset-NVDA');await p.waitForTimeout(1200);
+console.log('before:',await p.locator('.status').innerText());await p.waitForTimeout(3000);
+console.log('after:',await p.locator('.status').innerText());
+console.log('asset:',(await p.locator('.wrap').nth(1).innerText()).slice(0,160).replace(/\n/g,' | '));
+const D=await p.evaluate(()=>{const a=window.__D.BY_ID.NVDA;const c=window.__D.closesOf(a);const f=window.__D.forecast(a,21);return {last:c[c.length-1],prev:c[c.length-2],len:c.length,p50:f.p50,px:f.px}});console.log(JSON.stringify(D));
+await p.evaluate(()=>location.hash='portfolio');await p.waitForTimeout(1500);console.log('pf:',(await p.locator('.wrap').nth(1).innerText()).slice(0,300).replace(/\n/g,' | '));
+await p.locator('button[aria-label="Refresh data"]').click();await p.waitForTimeout(2500);console.log('after manual:',await p.locator('.status').innerText());
+console.log('ERR',errs);await b.close()})();

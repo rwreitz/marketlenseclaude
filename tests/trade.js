@@ -1,0 +1,16 @@
+const U='file://'+require('path').resolve(__dirname,'../dist/test.html');
+const {chromium}=require('playwright-core');
+(async()=>{const b=await chromium.launch({executablePath:(process.env.CHROME||'/usr/bin/google-chrome'),args:['--no-sandbox']});
+const p=await b.newPage({viewport:{width:1300,height:900}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.goto(U+'#asset-NVDA');await p.waitForTimeout(2000);
+await p.click('text=Buy (play money)');await p.waitForTimeout(500);
+console.log('modal:',(await p.locator('.modal, [role=dialog]').first().innerText().catch(e=>'none')).slice(0,300));
+await p.click('text=Confirm buy').catch(e=>console.log('confirm fail',e.message.split('\n')[0]));await p.waitForTimeout(800);
+console.log('LS',await p.evaluate(()=>localStorage.getItem('ml.portfolio')));
+await p.click('text=Sell >> nth=0');await p.waitForTimeout(500);
+await p.click('text=Confirm sell').catch(e=>console.log('sell fail',e.message.split('\n')[0]));await p.waitForTimeout(800);
+console.log('LS2',await p.evaluate(()=>localStorage.getItem('ml.portfolio')));
+await p.goto(U+'#discover');await p.waitForTimeout(2000);
+const btn=p.locator('.trade button.btn').last();console.log('inline btn:',await btn.innerText());await btn.click();await p.waitForTimeout(800);
+console.log('LS3',await p.evaluate(()=>localStorage.getItem('ml.portfolio')));
+console.log('ERR',errs.join('\n'));await b.close()})();
