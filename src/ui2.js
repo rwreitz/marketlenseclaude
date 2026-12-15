@@ -100,13 +100,13 @@ function OppMap({all,top,sel,onSel,h}){const ref=useRef(),tip=useRef(),pos=useRe
  return html`<div class="chartbox"><svg ref=${ref} width="100%" role="img" aria-label="Opportunity map of all assets"></svg><div class="tip" ref=${tip} style=${{display:'none'}}></div></div>`}
 
 /* ---------- inline trade ---------- */
-function InlineTrade({a,pf,setPf,toast}){const L=ledger(pf);const pos=L;const held=L.P[a.id]?.qty||0;const [side,setSide]=useState('buy');const [amt,setAmt]=useState(1000);const px=curPx(a);
- const t=amt>0?makeTrade(pf,a,side,{usd:+amt,px,held}):null;const qty=t?t.qty:0;
- const err=!t?'Enter an amount':side==='sell'&&held<=0?'You don\'t own any':checkTrade(pf,t);
+function InlineTrade({a,pf,setPf,toast}){const L=ledger(pf);const pos=L;const held=L.P[a.id]?.qty||0;const [side,setSide]=useState('buy');const [amtS,setAmtS]=useState('1000');const setAmt=v=>setAmtS(numStr(v));const amt=/^\s*\d*\.?\d+\s*$/.test(amtS.replace(/[,$]/g,''))?parseFloat(amtS.replace(/[,$]/g,'')):NaN;const px=curPx(a);
+ const t=amt>0?makeTrade(pf,a,side,{usd:amt,px,held}):null;const qty=t?t.qty:0;
+ const err=amtS.trim()===''?'Enter an amount':isNaN(amt)?'Use digits, like 250':!t?'Enter an amount above zero':side==='sell'&&held<=0?'You don\'t own any':checkTrade(pf,t);
  const go=()=>{if(err||!t)return;const t2={...t,ts:Date.now()};if(checkTrade(pf,t2))return;setPf(addTrade(pf,t2));toast(`${side==='buy'?'Bought':'Sold'} ${fmtQty(t2.qty)} ${a.sym} at ${fmtPx(px)} for ${money(t2.amt)}`)};
  return html`<div class="trade"><div style=${{display:'flex',justifyContent:'space-between',alignItems:'center'}}><b>Paper trade</b><span class="note">${money(L.cash)} cash · own ${fmtQty(held)}</span></div>
   <div class="seg" style=${{width:'100%'}}><button style=${{flex:1}} class=${side==='buy'?'on':''} onClick=${()=>setSide('buy')}>Buy</button><button style=${{flex:1}} class=${side==='sell'?'on':''} onClick=${()=>{setSide('sell');setAmt(C2(held*px))}}>Sell</button></div>
-  <div style=${{display:'flex',gap:8,alignItems:'center'}}><input type="number" min="0" step="any" aria-label="Dollar amount" value=${amt} onInput=${e=>setAmt(+e.target.value)} style=${{flex:1}}/>${[500,1000,5000].map(v=>html`<button class="btn sm" onClick=${()=>setAmt(v)}>$${v>=1000?v/1000+'k':v}</button>`)}</div>
+  <div style=${{display:'flex',gap:8,alignItems:'center'}}><input type="text" inputmode="decimal" autocomplete="off" aria-label="Dollar amount" value=${amtS} onInput=${e=>setAmtS(e.target.value)} style=${{flex:1}}/>${[500,1000,5000].map(v=>html`<button class="btn sm" onClick=${()=>setAmt(v)}>$${v>=1000?v/1000+'k':v}</button>`)}</div>
   <button class=${'btn '+(side==='buy'?'pri':'sell')} disabled=${!!err} onClick=${go}>${err||`${side==='buy'?'Buy':'Sell'} ${qty.toFixed(qty<1?5:2)} ${a.sym} · ${money(amt)}`}</button>
   <span class="note">Fills at the displayed price, no fees. Backdate trades from the full analysis page.</span></div>`}
 

@@ -505,7 +505,7 @@ function ipoForecast(x){const mid=(x.lo+x.hi)/2,size=mid*x.sh;const tier=/Goldma
 /* ---------- formatting ---------- */
 function fmtPx(p){if(p==null||isNaN(p))return'—';const a=Math.abs(p);return a>=1000?p.toLocaleString('en-US',{maximumFractionDigits:2,minimumFractionDigits:2}):a>=1?p.toFixed(2):a>=.01?p.toFixed(4):p.toPrecision(3)}
 function pct(x,d=1){if(x==null||isNaN(x))return'—';return(x>=0?'+':'')+(x*100).toFixed(d)+'%'}
-function money(x){return(x<0?'-$':'$')+Math.abs(x).toLocaleString('en-US',{maximumFractionDigits:2,minimumFractionDigits:2})}
+function money(x){if(Math.abs(x)<0.005)x=0;return(x<0?'-$':'$')+Math.abs(x).toLocaleString('en-US',{maximumFractionDigits:2,minimumFractionDigits:2})}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 const CLS_LABEL={stock:'Stock',etf:'ETF',crypto:'Crypto',future:'Futures',metal:'Metals'};
 function srcOf(a){return a.liveSeries?{tag:'live',t:a.liveSrc}:a.Y?{tag:'real',t:'Real Yahoo Finance data as of '+a.Y.d+': price, 25 historical closes over 5 years, volatility, RSI, moving averages, MACD, drawdown and headlines. Daily candles between the real checkpoints are interpolated.'}:a.ref?{tag:'ref',t:'Reference close '+LAST_CLOSE+' ('+SRC[a.ref.src].t+'); history modeled'}:{tag:'model',t:'Modeled demo data'}}
@@ -530,9 +530,20 @@ function positions(pf){return ledger(pf)}
 function lastTradeDate(pf){let d='';for(const t of pf.trades||[])if(t.date>d)d=t.date;return d}
 /* build a trade the same way everywhere; live trades are dated so they always sort after every earlier trade */
 function makeTrade(pf,a,side,{qty,usd,px,date,held}){const live=!date;const d=live?(lastTradeDate(pf)>LAST_CLOSE?lastTradeDate(pf):LAST_CLOSE):date;
- let q,amt;if(usd!=null){amt=C2(usd);q=amt/px}else{q=+qty;amt=C2(q*px)}
- if(side==='sell'&&held>0&&(q>=held*(1-1e-6)||(usd!=null&&amt>=C2(held*px)-0.005))){q=held;amt=C2(held*px)}
- return{id:a.id,side,qty:q,px,amt,date:d,ts:Date.now(),...(live?{}:{bt:true})}}
+ let q,amt;
+ if(usd!=null){amt=C2(usd);q=amt/px;if(side==='sell'&&held>0&&Math.abs(amt-Math.floor(held*px*100+1e-6)/100)<0.01){q=held;amt=Math.floor(held*px*100+1e-6)/100}}
+ else{q=+qty;if(side==='sell'&&held>0&&Math.abs(q-held)<=held*1e-9+1e-12)q=held;amt=side==='buy'?Math.ceil(q*px*100-1e-6)/100:Math.floor(q*px*100+1e-6)/100}
+ return{id:a.id,side,qty:q,px,amt,date:d,ts:Date.now(),...(live?{live:true}:{bt:true})}}
+/* units held of one asset as of a date (for backdated sells) */
+function heldAt(pf,id,date){if(!date)return ledger(pf).P[id]?.qty||0;return ledger({...pf,trades:(pf.trades||[]).filter(t=>t.date<=date)}).P[id]?.qty||0}
+/* the most cash a new trade on this date can use without leaving any later trade short */
+function spendable(pf,date){const L=ledger(pf);if(!date||date>=lastTradeDate(pf))return L.cash;let before=+pf.start,minAfter=Infinity;for(const r of L.rows){if(r.t.date<=date)before=r.cash;else minAfter=Math.min(minAfter,r.cash)}return Math.max(0,Math.min(before,minAfter))}
+/* competition view: backdated trades never count, and sells only count against units bought live */
+function liveTrades(pf){const held={};const out=[];for(const t of ledgerOrder(pf.trades)){if(isBt(t))continue;if(t.side==='buy'){held[t.id]=(held[t.id]||0)+t.qty;out.push(t);continue}
+  const h=held[t.id]||0;if(h<=QEPS)continue;if(t.qty<=h*(1+1e-9)){held[t.id]=Math.max(0,h-t.qty);out.push(t);continue}
+  const f=h/t.qty;held[t.id]=0;out.push({...t,qty:h,amt:Math.floor(tCash(t)*f*100)/100,partial:true})}
+ return{...pf,trades:out}}
+function sanePf(pf){const s=+pf.start;if(!(s>=100&&s<=1e8))return'The starting cash in that file is not valid.';const L=ledger(pf);if(!L.ok){const e=L.errs[0];return e.why==='cash'?'Its trades spend more cash than it had (on '+e.t.date+').':'It sells '+(BY_ID[e.t.id]?.sym||e.t.id)+' units it never bought (on '+e.t.date+').'}return null}
 /* the single check: replay the whole ledger with the new trade in it */
 function checkTrade(pf,t){if(!(t.qty>0)||!(t.px>0)||!(t.amt>=0.01))return'Enter an amount of at least one cent.';
  const a=BY_ID[t.id];if(a&&a.ipoDate&&t.date<a.ipoDate)return'Not listed yet on that date.';
@@ -541,8 +552,9 @@ function checkTrade(pf,t){if(!(t.qty>0)||!(t.px>0)||!(t.amt>=0.01))return'Enter 
  if(e.why==='qty')return e.t===t?'You only hold '+fmtQty(e.held)+' '+(a?a.sym:t.id)+(t.bt?' on '+t.date:'')+'.':'This backdated trade would leave a later sell of '+(BY_ID[e.t.id]?.sym||e.t.id)+' on '+e.t.date+' without enough units.';
  return'That trade is not possible.'}
 function ledgerCashBefore(pf,t){const L=ledger({...pf,trades:(pf.trades||[]).filter(x=>x.date<t.date||(x.date===t.date&&(x.ts||0)<=t.ts))});return L.cash}
-function fmtQty(q){return q.toFixed(q<1?6:4).replace(/\.?0+$/,'')||'0'}
+function fmtQty(q){if(!(q>0))return'0';const s=q>=1?q.toFixed(4):q.toFixed(8);return s.replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'')}
 function addTrade(pf,t){return{...pf,trades:ledgerOrder([...(pf.trades||[]),t])}}
+function numStr(v){return(+v||0).toLocaleString('en-US',{useGrouping:false,maximumFractionDigits:10})}
 
 /* ===== MarketLens UI (React + htm + D3) ===== */
 const {useState,useEffect,useRef,useMemo,useCallback}=React;
@@ -791,15 +803,17 @@ function Investors({go}){return html`<div class="wrap" style=${{paddingTop:26}}>
 function priceAt(a,d){if(a.liveSeries){const s=a.liveSeries;let p=s[0].c;for(const x of s){if(x.d>d)break;p=x.c}return p}const c=genCloses(a);let i=nearIdx(d);if(DATES[i]>d)i--;i=Math.max(i,a._start||0);return c[i]}
 function curPx(a){return a.live?.px||(a.liveSeries?a.liveSeries[a.liveSeries.length-1].c:genCloses(a)[NDAYS-1])}
 /* positions() lives in ledger.js */
-function TradeModal({a,side,pf,setPf,onClose,toast}){const L=ledger(pf);const held=L.P[a.id]?.qty||0;const [date,setDate]=useState(null);const live=!date;const px=live?curPx(a):priceAt(a,date);const [mode,setMode]=useState(side==='buy'?'usd':'qty');const [amt,setAmt]=useState(side==='buy'?Math.min(1000,L.cash):+held.toFixed(6));
- const t=amt>0?makeTrade(pf,a,side,mode==='usd'?{usd:+amt,px,date,held}:{qty:+amt,px,date,held}):null;const qty=t?t.qty:0,cost=t?t.amt:0;
- const err=!t?'Enter an amount.':checkTrade(pf,t);
- const F=forecast(a,21);
+function TradeModal({a,side,pf,setPf,onClose,toast}){const L=ledger(pf);const [date,setDate]=useState(null);const live=!date;const px=live?curPx(a):priceAt(a,date);const held=heldAt(pf,a.id,date);const cashAvail=spendable(pf,date);const [mode,setMode]=useState(side==='buy'?'usd':'qty');const [amtS,setAmtS]=useState(side==='buy'?numStr(Math.min(1000,L.cash)):numStr(L.P[a.id]?.qty||0));
+ const amt=/^\s*\d*\.?\d+\s*$/.test(amtS.replace(/[,$]/g,''))?parseFloat(amtS.replace(/[,$]/g,'')):NaN;
+ const t=amt>0?makeTrade(pf,a,side,mode==='usd'?{usd:amt,px,date,held}:{qty:amt,px,date,held}):null;const qty=t?t.qty:0,cost=t?t.amt:0;
+ const err=amtS.trim()===''?'Enter an amount.':isNaN(amt)?'Enter a positive number using digits, like 250 or 0.5.':!t?'Enter an amount above zero.':checkTrade(pf,t);
  const go=()=>{if(err||!t)return;const t2={...t,ts:Date.now()};if(checkTrade(pf,t2))return;setPf(addTrade(pf,t2));toast(`${side==='buy'?'Bought':'Sold'} ${fmtQty(t2.qty)} ${a.sym} at ${fmtPx(px)} for ${money(t2.amt)}`);onClose()};
- return html`<${Modal} onClose=${onClose}><h2>${side==='buy'?'Buy':'Sell'} ${a.sym} with play money</h2><p class="mut">${a.name} · price ${fmtPx(px)} ${live?'(latest)':'(close on '+date+')'} · cash ${money(L.cash)} · you hold ${fmtQty(held)}</p>
-  <div class="ctl"><label>Amount in<select value=${mode} onChange=${e=>{const m2=e.target.value;if(m2!==mode){setAmt(m2==='qty'?+(amt/px).toFixed(6):+(amt*px).toFixed(2));setMode(m2)}}}><option value="usd">Dollars</option><option value="qty">Units</option></select></label><label>${mode==='usd'?'Dollars':'Units'}<input type="number" min="0" step="any" value=${amt} onInput=${e=>setAmt(+e.target.value)}/></label>
+ const setAmt=v=>setAmtS(numStr(v));
+ const F=forecast(a,21);
+ return html`<${Modal} onClose=${onClose}><h2>${side==='buy'?'Buy':'Sell'} ${a.sym} with play money</h2><p class="mut">${a.name} · price ${fmtPx(px)} ${live?'(latest)':'(close on '+date+')'} · ${live?'cash':'cash usable on '+date} ${money(cashAvail)} · you ${live?'hold':'held'} ${fmtQty(held)}</p>
+  <div class="ctl"><label>Amount in<select value=${mode} onChange=${e=>{const m2=e.target.value;if(m2!==mode){if(amt>0)setAmt(m2==='qty'?+(amt/px).toFixed(8):C2(amt*px));setMode(m2)}}}><option value="usd">Dollars</option><option value="qty">Units</option></select></label><label>${mode==='usd'?'Dollars':'Units'}<input type="text" inputmode="decimal" autocomplete="off" value=${amtS} onInput=${e=>setAmtS(e.target.value)}/></label>
    <label>${Tm('Trade date (backtest)','backtest')}<input type="date" min=${DATES[a._start||0]} max=${LAST_CLOSE} value=${date||LAST_CLOSE} onInput=${e=>{const v=e.target.value;setDate(!v||v>=LAST_CLOSE?null:v)}}/></label></div>
-  <div class="mood-back" style=${{marginTop:4}}><span class="note" style=${{alignSelf:'center'}}>Trade as of:</span>${[['Latest',0],['1W ago',5],['1M ago',21],['3M ago',63],['6M ago',126],['1Y ago',252]].map(([l,k])=>{const d=DATES[NDAYS-1-k]||LAST_CLOSE;return html`<button class=${(k?date===d:live)?'on':''} onClick=${()=>setDate(k&&d<LAST_CLOSE?d:null)}>${l}</button>`})}${side==='sell'&&held>0&&html`<button onClick=${()=>{setMode('qty');setAmt(held)}}>Sell all</button>`}${side==='buy'&&L.cash>0&&html`<button onClick=${()=>{setMode('usd');setAmt(L.cash)}}>All cash</button>`}</div>
+  <div class="mood-back" style=${{marginTop:4}}><span class="note" style=${{alignSelf:'center'}}>Trade as of:</span>${[['Latest',0],['1W ago',5],['1M ago',21],['3M ago',63],['6M ago',126],['1Y ago',252]].map(([l,k])=>{const d=DATES[NDAYS-1-k]||LAST_CLOSE;return html`<button class=${(k?date===d:live)?'on':''} onClick=${()=>setDate(k&&d<LAST_CLOSE?d:null)}>${l}</button>`})}${side==='sell'&&held>0&&html`<button onClick=${()=>{setMode('qty');setAmt(held)}}>Sell all</button>`}${side==='buy'&&cashAvail>0&&html`<button onClick=${()=>{setMode('usd');setAmt(cashAvail)}}>All cash</button>`}</div>
   <p>${qty>0?html`${fmtQty(qty)} units = <b>${money(cost)}</b>${side==='buy'?html` <span class="mut">· cash after: ${money(C2(L.cash-cost))}</span>`:''}`:''}</p>
   <p class="note">1-month model view: ${pct(F.er)} expected, reward:risk 1 : ${F.rr.toFixed(2)}, suggested stop ${fmtPx(F.stop)}, target ${fmtPx(F.target)}.</p>
   ${err&&html`<p class="dn">${err}</p>`}
@@ -1279,6 +1293,7 @@ function WhoOwns({a,go}){const hs=holdersOf(a.id);const c=COT[a.id];if(!hs.lengt
   ${c?html`<div style=${{marginTop:hs.length?10:0}}><${COTTable} ids=${[a.id]} go=${go}/><div class="note">${cotSignal(a.id).note}. <a href=${COT_SRC.u} target="_blank" rel="noopener">CFTC</a></div></div>`:''}</div>`}
 
 /* average-cost basis for each sell, replayed in trade order like positions() */
+function TradeLog({trades}){return html`<div class="scroll"><table><thead><tr><th>Trade date</th><th>Placed</th><th>Asset</th><th>Side</th><th>Units</th><th title="Average cost of the units sold (sells only)">Bought at</th><th>Price</th><th title="Per-unit change from your average buy price to the sell price">Gain / unit</th><th>Total</th><th>${Tm('Profit','pl')}</th></tr></thead><tbody>${sellBasis(trades).reverse().map(t=>{const g=t._avg!=null?t.px-t._avg:null;const gz=g!=null&&Math.abs(g)<5e-5;return html`<tr><td>${t.date}${isBt(t)?html` <span class="tag model" title="Backdated what-if trade: not counted in competitions">backtest</span>`:''}</td><td class="mut">${t.ts>1e12?new Date(t.ts).toLocaleString():''}</td><td class="sym">${BY_ID[t.id]?.sym||t.id}</td><td class=${t.side==='buy'?'up':'dn'}>${t.side}</td><td>${fmtQty(t.qty)}</td><td class="mut">${t.side==='sell'&&t._avg!=null?fmtPx(t._avg):''}</td><td>${fmtPx(t.px)}</td><td class=${g==null||gz?'':g>0?'up':'dn'}>${g==null?'':html`${gz?'':g>0?'+':'-'}$${fmtPx(gz?0:Math.abs(g))} <span class="mut">(${pct(gz?0:t.px/t._avg-1)})</span>`}</td><td>${money(tCash(t))}</td><td class=${t._pl==null||Math.abs(t._pl)<0.005?'':t._pl>0?'up':'dn'} style=${{fontWeight:700}}>${t._pl==null?'':html`${t._pl>=0.005?'+':''}${money(t._pl)}`}</td></tr>`})}</tbody></table></div>`}
 function sellBasis(trades){const L=ledger({start:0,trades});return L.rows.map(r=>r.t.side==='sell'?{...r.t,_avg:r.avg,_pl:r.pl}:r.t)}
 /* ---------- Saving, performance, sharing and competition ---------- */
 const TODAY=new Date().toISOString().slice(0,10);
@@ -1303,29 +1318,29 @@ function useCloudSync({pf,setPfRaw,favs,setFavs,hist,setHist,toast}){
  return st}
 
 function curPxNow(a){return curPx(a)}
-function isBt(t){if(t.bt)return true;if(!t.ts||t.ts<1e12)return false;const placed=new Date(t.ts);placed.setDate(placed.getDate()-5);return t.date<placed.toISOString().slice(0,10)}
-const livePf=pf=>({...pf,trades:pf.trades.filter(t=>!isBt(t))});
+function isBt(t){if(t.bt)return true;if(t.live||t.amt!=null)return false;if(!t.ts||t.ts<1e12)return false;const placed=new Date(t.ts);placed.setDate(placed.getDate()-5);return t.date<placed.toISOString().slice(0,10)}
+const livePf=pf=>liveTrades(pf);
 function pfEquityAt(pf,d,last){const q={};let c=pf.start;for(const t of pf.trades){if(t.date>d)break;q[t.id]=(q[t.id]||0)+(t.side==='buy'?t.qty:-t.qty);c+=(t.side==='buy'?-1:1)*t.qty*t.px}
  let v=c;for(const id in q){const a=BY_ID[id];if(q[id]&&a)v+=q[id]*(last?curPxNow(a):priceAt(a,d))}return v}
 function pfCurve(pf){if(!pf.trades.length)return[];const TR=ledgerOrder(pf.trades);const st=nearIdx(TR[0].date);const spy=BY_ID.SPY;const sc=genCloses(spy);const out=[];let ti=0;const q={};let c=pf.start,bq=0;
- for(let i=st;i<NDAYS;i++){const d=DATES[i];while(ti<TR.length&&(TR[ti].date<=d||i===NDAYS-1)){const t=TR[ti];const cc=tCash(t);q[t.id]=(q[t.id]||0)+(t.side==='buy'?t.qty:-t.qty);c=C2(c+(t.side==='buy'?-cc:cc));bq+=(t.side==='buy'?1:-1)*cc/sc[i];ti++}
-  let v=c;for(const id in q){const a=BY_ID[id];if(q[id]&&a)v+=q[id]*(i===NDAYS-1?curPxNow(a):priceAt(a,d))}out.push({d,t:new Date(d+'T12:00:00'),v,b:c+bq*sc[i]})}
- // check-ins recorded after the snapshot date (live prices)
- const snaps=pf.snaps||{};Object.keys(snaps).filter(d=>d>LAST_CLOSE).sort().forEach(d=>{const l=out[out.length-1];out.push({d,t:new Date(d+'T12:00:00'),v:snaps[d],b:l?l.b:pf.start})});
+ for(let i=st;i<NDAYS;i++){const d=DATES[i];while(ti<TR.length&&(TR[ti].date<=d||i===NDAYS-1)){const t=TR[ti];const cc=tCash(t);q[t.id]=(q[t.id]||0)+(t.side==='buy'?t.qty:-t.qty);c=C2(c+(t.side==='buy'?-cc:cc));ti++}
+  let v=c;for(const id in q){const a=BY_ID[id];if(q[id]&&a)v+=q[id]*(i===NDAYS-1?curPxNow(a):priceAt(a,d))}out.push({d,t:new Date(d+'T12:00:00'),v,b:pf.start*(i===NDAYS-1?curPxNow(spy):sc[i])/sc[st]})}
+
  return out}
 function pfStats(pf){const {P,cash}=positions(pf);let val=0;for(const id in P){const a=BY_ID[id];if(P[id].qty>1e-9&&a)val+=P[id].qty*curPxNow(a)}const eq=cash+val;
  const curve=pfCurve(pf);const n=curve.length;const back=k=>n>k?curve[n-1-k].v:pf.start;
  const ytd=(()=>{const i=curve.findIndex(x=>x.d>'2025-12-31');return i>0?curve[i-1].v:pf.start})();
  const per=[['1D',eq/back(1)-1],['1W',eq/back(5)-1],['1M',eq/back(21)-1],['3M',eq/back(63)-1],['YTD',eq/ytd-1],['Since start',eq/pf.start-1]];
  const bench=n?curve[n-1].b:pf.start;
- return{eq,cash,val,ret:eq/pf.start-1,vsSpy:n?eq/bench-1:0,curve,per,P,trades:pf.trades.length,first:pf.trades[0]?.date}}
+ return{eq,cash,val,ret:eq/pf.start-1,vsSpy:n?(eq/pf.start-1)-(bench/pf.start-1):0,curve,per,P,trades:pf.trades.length,first:pf.trades[0]?.date}}
 
 /* ---- export / import ---- */
 function exportPayload(pf,name){const s=pfStats(pf);return{app:'MarketLens',kind:'portfolio',v:1,name:name||'MarketLens player',exported:new Date().toISOString(),dataAsOf:LAST_CLOSE,score:{returnPct:+(s.ret*100).toFixed(2),equity:+s.eq.toFixed(2),vsSpyPct:+(s.vsSpy*100).toFixed(2)},pf:{start:pf.start,trades:pf.trades.map(t=>({id:t.id,side:t.side,qty:t.qty,px:t.px,date:t.date,ts:t.ts,...(isBt(t)?{bt:true}:{})}))}}}
 function parseImport(txt){let j;try{j=JSON.parse(txt)}catch(e){throw new Error('That is not a MarketLens export file.')}
  if(!j||j.app!=='MarketLens'||!j.pf||!Array.isArray(j.pf.trades))throw new Error('That is not a MarketLens export file.');
- const okPx=t=>{const a=BY_ID[t.id];const ref=t.date>=LAST_CLOSE?curPx(a):priceAt(a,t.date);return ref>0&&Math.abs(t.px/ref-1)<=.02};let bad=0;const trades=j.pf.trades.filter(t=>t&&BY_ID[t.id]&&(t.side==='buy'||t.side==='sell')&&t.qty>0&&t.px>0&&/^\d{4}-\d\d-\d\d$/.test(t.date)&&(okPx(t)||(bad++,false))).slice(0,2000).map(t=>({id:String(t.id),side:t.side,qty:+t.qty,px:+t.px,date:t.date,ts:+t.ts||0,...(t.bt?{bt:true}:{})}));
+ const okPx=t=>{const a=BY_ID[t.id];const ref=t.date>=LAST_CLOSE?curPx(a):priceAt(a,t.date);return ref>0&&Math.abs(t.px/ref-1)<=.02};let bad=0;const trades=j.pf.trades.filter(t=>t&&BY_ID[t.id]&&(t.side==='buy'||t.side==='sell')&&t.qty>0&&t.px>0&&/^\d{4}-\d\d-\d\d$/.test(t.date)&&(okPx(t)||(bad++,false))).slice(0,2000).map(t=>({id:String(t.id),side:t.side,qty:+t.qty,px:+t.px,...(t.amt!=null&&Math.abs(+t.amt-t.qty*t.px)<=0.02?{amt:C2(+t.amt)}:{}),date:t.date,ts:+t.ts||0,...(t.bt?{bt:true}:{}),...(t.live?{live:true}:{})}));
  if(bad)throw new Error(bad+' trade'+(bad>1?'s in that file use':' in that file uses')+' prices that do not match MarketLens prices for their dates, so the file was not imported.');
+ {const why=sanePf({start:+j.pf.start||100000,trades});if(why)throw new Error('That file was not imported: '+why)}
  return{name:String(j.name||'Imported player').slice(0,40),exported:String(j.exported||'').slice(0,25),pf:{start:+j.pf.start||100000,trades}}}
 async function saveFile(name,text){try{if(window.claude&&window.claude.use){const dl=await window.claude.use('downloads');if(dl){await dl.save({filename:name,data:text});return'saved'}}}catch(e){if(String(e).match(/declin|cancel|abort/i))return'declined'}
  try{const b=new Blob([text],{type:'application/json'});const u=URL.createObjectURL(b);const el=document.createElement('a');el.href=u;el.download=name;document.body.appendChild(el);el.click();el.remove();setTimeout(()=>URL.revokeObjectURL(u),3000);return'saved'}catch(e){return'failed'}}
@@ -1364,9 +1379,9 @@ function PortfolioV2({pf,setPf,go,trade,live,cloudSt,toast,profiles,setProfiles,
   <div class="grid g2" style=${{marginTop:14}}><div class="card"><h3>Performance over time</h3>${S.curve.length>1?html`<${EquityChart} curve=${S.curve}/>`:html`<p class="mut">${pf.trades.length?'The curve fills in as days pass. Tip: backdate a trade to see how it would have done.':'Make a trade to start tracking. Tip: backdate a buy to see how it would have done.'}</p>`}</div>
    <div class="card"><h3>Day by day: last 30 sessions</h3>${S.curve.length>2?html`<${DailyPL} curve=${S.curve}/>`:html`<p class="mut">Daily gains and losses appear once you hold positions for more than a day.</p>`}<p class="note">Each bar is one trading day's change in total value. Your portfolio is saved after every trade${cloudSt==='cloud'?' to your claude.ai account (so it follows you to other devices)':' in this browser'}, and a check-in is recorded each day you open MarketLens.</p></div></div>
   <div class="card" style=${{marginTop:14,padding:0}}><div class="scroll"><table><thead><tr><th>Asset</th><th>Name</th><th>Units</th><th>${Tm('Avg cost','avgcost')}</th><th>Price</th><th>Today</th><th>Value</th><th>${Tm('P/L','pl')}</th><th>${Tm('1M outlook','er')}</th><th>${Tm('R:R','rr')}</th><th></th></tr></thead><tbody>
-   ${rows.length?rows.map(r=>html`<tr><td class="sym rowlink" onClick=${()=>go(r.a)}>${r.a.sym} <${NewsAlert} a=${r.a} compact=${true}/><${PfIcons} a=${r.a}/></td><td><span class="nm">${r.a.name}</span></td><td>${r.q.toFixed(r.q<1?6:2)}</td><td>${fmtPx(r.avg)}</td><td>${fmtPx(r.px)}</td><td><${Chg} v=${r.d1}/></td><td>${money(r.v)}</td><td class=${r.pl>=0?'up':'dn'}>${money(r.pl)} (${pct(r.pl/(r.v-r.pl))})</td><td><${Pct} v=${r.F.er}/></td><td><${RR} rr=${r.F.rr}/></td><td><button class="btn sm" onClick=${()=>trade(r.a,'buy')}>Buy</button> <button class="btn sm" onClick=${()=>trade(r.a,'sell')}>Sell</button></td></tr>`):html`<tr><td colspan="11" class="mut" style=${{textAlign:'left'}}>No positions yet. Open any asset and press "Buy (play money)".</td></tr>`}
+   ${rows.length?rows.map(r=>html`<tr><td class="sym rowlink" onClick=${()=>go(r.a)}>${r.a.sym} <${NewsAlert} a=${r.a} compact=${true}/><${PfIcons} a=${r.a}/></td><td><span class="nm">${r.a.name}</span></td><td>${fmtQty(r.q)}</td><td>${fmtPx(r.avg)}</td><td>${fmtPx(r.px)}</td><td><${Chg} v=${r.d1}/></td><td>${money(r.v)}</td><td class=${r.pl>=0?'up':'dn'}>${money(r.pl)} (${pct(r.pl/(r.v-r.pl))})</td><td><${Pct} v=${r.F.er}/></td><td><${RR} rr=${r.F.rr}/></td><td><button class="btn sm" onClick=${()=>trade(r.a,'buy')}>Buy</button> <button class="btn sm" onClick=${()=>trade(r.a,'sell')}>Sell</button></td></tr>`):html`<tr><td colspan="11" class="mut" style=${{textAlign:'left'}}>No positions yet. Open any asset and press "Buy (play money)".</td></tr>`}
   </tbody></table></div></div>
-  ${pf.trades.length>0&&html`<details class="card" style=${{marginTop:14}}><summary><b>Trade log (${pf.trades.length})</b></summary><div class="scroll"><table><thead><tr><th>Trade date</th><th>Placed</th><th>Asset</th><th>Side</th><th>Units</th><th title="Average cost of the units sold (sells only)">Bought at</th><th>Price</th><th title="Per-share change from your average buy price to the sell price">Gain / share</th><th>Total</th><th>${Tm('Profit','pl')}</th></tr></thead><tbody>${sellBasis(pf.trades).reverse().map(t=>html`<tr><td>${t.date}${isBt(t)?html` <span class="tag model" title="Backdated what-if trade: not counted in competitions">backtest</span>`:''}</td><td class="mut">${t.ts>1e12?new Date(t.ts).toLocaleString():''}</td><td class="sym">${t.id}</td><td class=${t.side==='buy'?'up':'dn'}>${t.side}</td><td>${t.qty.toFixed(4)}</td><td class="mut">${t.side==='sell'&&t._avg!=null?fmtPx(t._avg):''}</td><td>${fmtPx(t.px)}</td><td class=${t._pl==null?'':t._pl>=0?'up':'dn'}>${t._pl==null?'':html`${t.px>=t._avg?'+':'-'}$${fmtPx(Math.abs(t.px-t._avg))} <span class="mut">(${pct(t._avg?t.px/t._avg-1:0)})</span>`}</td><td>${money(t.qty*t.px)}</td><td class=${t._pl==null?'':t._pl>=0?'up':'dn'} style=${{fontWeight:700}}>${t._pl==null?'':html`${t._pl>=0?'+':''}${money(t._pl)}`}</td></tr>`)}</tbody></table></div></details>`}
+  ${pf.trades.length>0&&html`<details class="card" style=${{marginTop:14}}><summary><b>Trade log (${pf.trades.length})</b></summary><${TradeLog} trades=${pf.trades}/></details>`}
   ${profiles.length>0&&html`<div class="card" style=${{marginTop:14}}><h3>Imported portfolios</h3>${profiles.map((p,i)=>{const s=pfStats(p.pf);return html`<div class="inv-row" style=${{gridTemplateColumns:'1fr auto auto'}}><div><b>${p.name}</b><div class="note">${p.pf.trades.length} trades · imported ${new Date(p.imported).toLocaleDateString()}</div></div><b class=${s.ret>=0?'up':'dn'}>${pct(s.ret,2)}</b><span><a class="btn sm" href=${'#profile-'+i}>View</a> <button class="btn sm" onClick=${()=>setProfiles(ps=>ps.filter((_,j)=>j!==i))}>Remove</button></span></div>`})}</div>`}
   <div style=${{marginTop:14,display:'flex',gap:8,flexWrap:'wrap',alignItems:'end'}} class="ctl"><label>Your player name<input type="text" value=${myName} maxlength="30" placeholder="e.g. Jeep Thing" onInput=${e=>setMyName(e.target.value)}/></label><label>Starting cash<input type="number" value=${pf.start} min="1000" step="1000" onChange=${e=>pf.trades.length===0&&setPf({...pf,start:+e.target.value||100000})} disabled=${pf.trades.length>0}/></label><${ResetBtn} onReset=${()=>setPf({start:pf.start,trades:[],snaps:{}})}/></div>
   <p class="note">Prices are the real Yahoo Finance close of ${LAST_CLOSE}. A buy at the latest price shows 0% until prices are updated; use "Trade as of" in the buy window (1W, 1M, 3M, 6M or 1Y ago) to see right away how a trade would have done.</p>
@@ -1390,8 +1405,8 @@ function ProfileView({p,idx,mine,setPf,go,toast,setProfiles}){const S=useMemo(()
   <${PeriodStrip} per=${S.per}/>
   <div class="kv" style=${{marginTop:12}}><div><span>Their score</span><b class=${S.ret>=0?'up':'dn'}>${pct(S.ret,2)}</b></div><div><span>Your score</span><b class=${M.ret>=0?'up':'dn'}>${pct(M.ret,2)}</b></div><div><span>vs SPY</span><b class=${S.vsSpy>=0?'up':'dn'}>${pct(S.vsSpy,2)}</b></div><div><span>Trades</span><b>${p.pf.trades.length}</b></div></div>
   <div class="grid g2" style=${{marginTop:14}}><div class="card"><h3>Their performance</h3>${S.curve.length>1?html`<${EquityChart} curve=${S.curve}/>`:html`<p class="mut">Not enough history yet.</p>`}</div><div class="card"><h3>Day by day</h3>${S.curve.length>2?html`<${DailyPL} curve=${S.curve}/>`:html`<p class="mut">Not enough history yet.</p>`}</div></div>
-  <div class="card" style=${{marginTop:14,padding:0}}><div class="scroll"><table><thead><tr><th>Asset</th><th>Units</th><th>Avg cost</th><th>Price</th><th>Value</th><th>P/L</th></tr></thead><tbody>${ids.map(id=>{const a=BY_ID[id];const q=S.P[id].qty,v=q*curPx(a),c=S.P[id].cost;return html`<tr><td class="sym rowlink" onClick=${()=>go(a)}>${a.sym} <span class="mut">${a.name.slice(0,22)}</span></td><td>${q.toFixed(q<1?6:2)}</td><td>${fmtPx(c/q)}</td><td>${fmtPx(curPx(a))}</td><td>${money(v)}</td><td class=${v>=c?'up':'dn'}>${money(v-c)}</td></tr>`})}</tbody></table></div></div>
-  <div class="card" style=${{marginTop:14}}><h3>Their trades and timing</h3><div class="scroll"><table><thead><tr><th>Trade date</th><th>Placed</th><th>Asset</th><th>Side</th><th>Units</th><th>Price</th><th>Total</th></tr></thead><tbody>${[...p.pf.trades].reverse().map(t=>html`<tr><td>${t.date}${isBt(t)?html` <span class="tag model" title="Backdated what-if trade: not counted in competitions">backtest</span>`:''}</td><td class="mut">${t.ts>1e12?new Date(t.ts).toLocaleString():''}</td><td class="sym">${t.id}</td><td class=${t.side==='buy'?'up':'dn'}>${t.side}</td><td>${t.qty.toFixed(4)}</td><td class="mut">${t.side==='sell'&&t._avg!=null?fmtPx(t._avg):''}</td><td>${fmtPx(t.px)}</td><td class=${t._pl==null?'':t._pl>=0?'up':'dn'}>${t._pl==null?'':html`${t.px>=t._avg?'+':'-'}$${fmtPx(Math.abs(t.px-t._avg))} <span class="mut">(${pct(t._avg?t.px/t._avg-1:0)})</span>`}</td><td>${money(t.qty*t.px)}</td><td class=${t._pl==null?'':t._pl>=0?'up':'dn'} style=${{fontWeight:700}}>${t._pl==null?'':html`${t._pl>=0?'+':''}${money(t._pl)}`}</td></tr>`)}</tbody></table></div></div>
+  <div class="card" style=${{marginTop:14,padding:0}}><div class="scroll"><table><thead><tr><th>Asset</th><th>Units</th><th>Avg cost</th><th>Price</th><th>Value</th><th>P/L</th></tr></thead><tbody>${ids.map(id=>{const a=BY_ID[id];const q=S.P[id].qty,v=q*curPx(a),c=S.P[id].cost;return html`<tr><td class="sym rowlink" onClick=${()=>go(a)}>${a.sym} <span class="mut">${a.name.slice(0,22)}</span></td><td>${fmtQty(q)}</td><td>${fmtPx(c/q)}</td><td>${fmtPx(curPx(a))}</td><td>${money(v)}</td><td class=${v>=c?'up':'dn'}>${money(v-c)}</td></tr>`})}</tbody></table></div></div>
+  <div class="card" style=${{marginTop:14}}><h3>Their trades and timing</h3><${TradeLog} trades=${p.pf.trades}/></div>
   <p style=${{marginTop:12}}><button class="btn sm" onClick=${()=>{setProfiles(ps=>ps.filter((_,j)=>j!==idx));location.hash='portfolio'}}>Remove this profile</button></p>
   ${conf&&html`<${Modal} onClose=${()=>setConf(null)}><h2>Copy ${p.name}'s choices</h2>
    <p><b>Add their trades to mine</b>: keeps your trades and adds theirs on the same dates and prices, if your play cash covers them.</p><button class="btn pri" onClick=${()=>doCopy('merge')}>Add their trades to my portfolio</button>
@@ -1462,10 +1477,10 @@ function lotStory(L){const a=L.a;const m=mktRet(L.from,L.to);const own=m!=null?L
  return{s,main,m,own,mv,heads,evs}}
 function scorePf(pf,lots){const all=[...lots.closed,...lots.open].filter(l=>l.avg>0);if(!all.length)return null;
  let w=0,ex=0;all.forEach(l=>{const m=mktRet(l.from,l.to);const c=l.qty*l.avg;w+=c;ex+=c*(l.r-(m||0))});const alpha=w?ex/w:0;
- const wins=all.filter(l=>l.pl>0),loss=all.filter(l=>l.pl<0);const winRate=wins.length/all.length;const aw=wins.length?wins.reduce((s,l)=>s+l.pl,0)/wins.length:0,al=loss.length?-loss.reduce((s,l)=>s+l.pl,0)/loss.length:0;const payoff=al?aw/al:(aw>0?3:1);
+ const wins=all.filter(l=>l.pl>=0.005),loss=all.filter(l=>l.pl<=-0.005),dec=wins.length+loss.length;const winRate=dec?wins.length/dec:.5;const aw=wins.length?wins.reduce((s,l)=>s+l.pl,0)/wins.length:0,al=loss.length?-loss.reduce((s,l)=>s+l.pl,0)/loss.length:0;const payoff=al?aw/al:(aw>0?3:1);
  const tv=lots.open.reduce((s,l)=>s+l.v,0);const maxSh=tv?Math.max(...lots.open.map(l=>l.v/tv)):0;const nOpen=lots.open.length;
- const C=[['Beat the market',clamp(50+alpha*250,0,100),`Your picks did ${pct(Math.abs(alpha)).replace('+','')} ${alpha>=0?'better':'worse'} than the S&P 500 over the same dates (dollar-weighted).`,.4],
-  ['Win rate',winRate*100,`${wins.length} of ${all.length} positions are winners.`,.25],
+ const C=[['Beat the market',clamp(50+alpha*250,0,100),`While you held them, your picks did ${pct(Math.abs(alpha)).replace('+','')} ${alpha>=0?'better':'worse'} than the S&P 500 over the same dates (weighted by dollars invested).`,.4],
+  ['Win rate',winRate*100,dec?`${wins.length} of ${dec} positions with a gain or loss are winners.`:'No gains or losses yet.',.25],
   ['Winners vs losers',clamp(payoff/2*100,0,100),loss.length?`Your average win is ${money(aw)} and your average loss is ${money(al)} (${payoff.toFixed(2)} to 1).`:'No losing positions yet.',.2],
   ['Diversification',nOpen?clamp(100-Math.max(0,maxSh-.25)*150-(nOpen<3?25:0),0,100):60,nOpen?`Your largest holding is ${(maxSh*100).toFixed(0)}% of what you hold, across ${nOpen} position${nOpen===1?'':'s'}.`:'All cash right now.',.15]];
  const total=Math.round(C.reduce((s,c)=>s+c[1]*c[3],0));const grade=total>=85?'A':total>=70?'B':total>=55?'C':total>=40?'D':'F';
@@ -1476,7 +1491,7 @@ function PerfRing({v,grade}){const r=46,c=2*Math.PI*r,col=v>=70?'var(--up)':v>=5
 function LotCard({L,closed,go,trade}){const a=L.a;const S=lotStory(L);const H=closed?null:holdView(L);const since=closed?curPx(a)/L.px-1:null;
  return html`<div class="card rpt">
   <div class="rpt-h"><div><button class="sym linkbtn" style=${{fontSize:'18px',color:'var(--ink)'}} onClick=${()=>go(a)}>${a.sym}</button> <span class="mut">${a.name}</span>${!closed?html`<${PfIcons} a=${a}/>`:''}${L.bt?html` <span class="tag model">backtest</span>`:''}
-    <div class="note">${closed?`Sold ${L.qty.toFixed(L.qty<1?6:2)} on ${L.to} at ${fmtPx(L.px)}`:`${L.qty.toFixed(L.qty<1?6:2)} units · now ${fmtPx(L.px)}`}</div></div>
+    <div class="note">${closed?`Sold ${fmtQty(L.qty)} on ${L.to} at ${fmtPx(L.px)}`:`${fmtQty(L.qty)} units · now ${fmtPx(L.px)}`}</div></div>
    <div style=${{textAlign:'right'}}><div class=${L.pl>=0?'up':'dn'} style=${{fontSize:'20px',fontWeight:800}}>${L.pl>=0?'+':''}${money(L.pl)}</div><${Chg} v=${L.r}/></div></div>
   <p style=${{margin:'10px 0 4px'}}>${S.s}</p><p class="note" style=${{marginTop:0}}><b>${L.pl>=0?'Why it made money':'Why it lost money'}:</b> ${S.main}</p>
   ${S.mv.length?html`<div class="rpt-k">Biggest swings while you ${closed?'held':'hold'} it</div><div class="rpt-mv">${S.mv.map(mv=>{const b=moveBrief(a,mv);return html`<button class="rpt-sw" onClick=${()=>openMove(a,mv)}><span class=${mv.r>=0?'up':'dn'}><b>${mv.r>=0?'▲':'▼'} ${pct(mv.r)}</b></span> <span class="mut">${mv.from} → ${mv.d}</span><div>${(b.heads.find(h=>h.k!=='market')||b.heads.find(h=>h.k==='market'&&h.tone&&Math.sign(h.tone)===Math.sign(mv.r))||{t:b.why}).t}</div><i>Open the news for these days</i></button>`})}</div>`:''}
@@ -1602,13 +1617,13 @@ function OppMap({all,top,sel,onSel,h}){const ref=useRef(),tip=useRef(),pos=useRe
  return html`<div class="chartbox"><svg ref=${ref} width="100%" role="img" aria-label="Opportunity map of all assets"></svg><div class="tip" ref=${tip} style=${{display:'none'}}></div></div>`}
 
 /* ---------- inline trade ---------- */
-function InlineTrade({a,pf,setPf,toast}){const L=ledger(pf);const pos=L;const held=L.P[a.id]?.qty||0;const [side,setSide]=useState('buy');const [amt,setAmt]=useState(1000);const px=curPx(a);
- const t=amt>0?makeTrade(pf,a,side,{usd:+amt,px,held}):null;const qty=t?t.qty:0;
- const err=!t?'Enter an amount':side==='sell'&&held<=0?'You don\'t own any':checkTrade(pf,t);
+function InlineTrade({a,pf,setPf,toast}){const L=ledger(pf);const pos=L;const held=L.P[a.id]?.qty||0;const [side,setSide]=useState('buy');const [amtS,setAmtS]=useState('1000');const setAmt=v=>setAmtS(numStr(v));const amt=/^\s*\d*\.?\d+\s*$/.test(amtS.replace(/[,$]/g,''))?parseFloat(amtS.replace(/[,$]/g,'')):NaN;const px=curPx(a);
+ const t=amt>0?makeTrade(pf,a,side,{usd:amt,px,held}):null;const qty=t?t.qty:0;
+ const err=amtS.trim()===''?'Enter an amount':isNaN(amt)?'Use digits, like 250':!t?'Enter an amount above zero':side==='sell'&&held<=0?'You don\'t own any':checkTrade(pf,t);
  const go=()=>{if(err||!t)return;const t2={...t,ts:Date.now()};if(checkTrade(pf,t2))return;setPf(addTrade(pf,t2));toast(`${side==='buy'?'Bought':'Sold'} ${fmtQty(t2.qty)} ${a.sym} at ${fmtPx(px)} for ${money(t2.amt)}`)};
  return html`<div class="trade"><div style=${{display:'flex',justifyContent:'space-between',alignItems:'center'}}><b>Paper trade</b><span class="note">${money(L.cash)} cash · own ${fmtQty(held)}</span></div>
   <div class="seg" style=${{width:'100%'}}><button style=${{flex:1}} class=${side==='buy'?'on':''} onClick=${()=>setSide('buy')}>Buy</button><button style=${{flex:1}} class=${side==='sell'?'on':''} onClick=${()=>{setSide('sell');setAmt(C2(held*px))}}>Sell</button></div>
-  <div style=${{display:'flex',gap:8,alignItems:'center'}}><input type="number" min="0" step="any" aria-label="Dollar amount" value=${amt} onInput=${e=>setAmt(+e.target.value)} style=${{flex:1}}/>${[500,1000,5000].map(v=>html`<button class="btn sm" onClick=${()=>setAmt(v)}>$${v>=1000?v/1000+'k':v}</button>`)}</div>
+  <div style=${{display:'flex',gap:8,alignItems:'center'}}><input type="text" inputmode="decimal" autocomplete="off" aria-label="Dollar amount" value=${amtS} onInput=${e=>setAmtS(e.target.value)} style=${{flex:1}}/>${[500,1000,5000].map(v=>html`<button class="btn sm" onClick=${()=>setAmt(v)}>$${v>=1000?v/1000+'k':v}</button>`)}</div>
   <button class=${'btn '+(side==='buy'?'pri':'sell')} disabled=${!!err} onClick=${go}>${err||`${side==='buy'?'Buy':'Sell'} ${qty.toFixed(qty<1?5:2)} ${a.sym} · ${money(amt)}`}</button>
   <span class="note">Fills at the displayed price, no fees. Backdate trades from the full analysis page.</span></div>`}
 

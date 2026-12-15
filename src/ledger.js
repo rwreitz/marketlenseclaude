@@ -15,9 +15,20 @@ function positions(pf){return ledger(pf)}
 function lastTradeDate(pf){let d='';for(const t of pf.trades||[])if(t.date>d)d=t.date;return d}
 /* build a trade the same way everywhere; live trades are dated so they always sort after every earlier trade */
 function makeTrade(pf,a,side,{qty,usd,px,date,held}){const live=!date;const d=live?(lastTradeDate(pf)>LAST_CLOSE?lastTradeDate(pf):LAST_CLOSE):date;
- let q,amt;if(usd!=null){amt=C2(usd);q=amt/px}else{q=+qty;amt=C2(q*px)}
- if(side==='sell'&&held>0&&(q>=held*(1-1e-6)||(usd!=null&&amt>=C2(held*px)-0.005))){q=held;amt=C2(held*px)}
- return{id:a.id,side,qty:q,px,amt,date:d,ts:Date.now(),...(live?{}:{bt:true})}}
+ let q,amt;
+ if(usd!=null){amt=C2(usd);q=amt/px;if(side==='sell'&&held>0&&Math.abs(amt-Math.floor(held*px*100+1e-6)/100)<0.01){q=held;amt=Math.floor(held*px*100+1e-6)/100}}
+ else{q=+qty;if(side==='sell'&&held>0&&Math.abs(q-held)<=held*1e-9+1e-12)q=held;amt=side==='buy'?Math.ceil(q*px*100-1e-6)/100:Math.floor(q*px*100+1e-6)/100}
+ return{id:a.id,side,qty:q,px,amt,date:d,ts:Date.now(),...(live?{live:true}:{bt:true})}}
+/* units held of one asset as of a date (for backdated sells) */
+function heldAt(pf,id,date){if(!date)return ledger(pf).P[id]?.qty||0;return ledger({...pf,trades:(pf.trades||[]).filter(t=>t.date<=date)}).P[id]?.qty||0}
+/* the most cash a new trade on this date can use without leaving any later trade short */
+function spendable(pf,date){const L=ledger(pf);if(!date||date>=lastTradeDate(pf))return L.cash;let before=+pf.start,minAfter=Infinity;for(const r of L.rows){if(r.t.date<=date)before=r.cash;else minAfter=Math.min(minAfter,r.cash)}return Math.max(0,Math.min(before,minAfter))}
+/* competition view: backdated trades never count, and sells only count against units bought live */
+function liveTrades(pf){const held={};const out=[];for(const t of ledgerOrder(pf.trades)){if(isBt(t))continue;if(t.side==='buy'){held[t.id]=(held[t.id]||0)+t.qty;out.push(t);continue}
+  const h=held[t.id]||0;if(h<=QEPS)continue;if(t.qty<=h*(1+1e-9)){held[t.id]=Math.max(0,h-t.qty);out.push(t);continue}
+  const f=h/t.qty;held[t.id]=0;out.push({...t,qty:h,amt:Math.floor(tCash(t)*f*100)/100,partial:true})}
+ return{...pf,trades:out}}
+function sanePf(pf){const s=+pf.start;if(!(s>=100&&s<=1e8))return'The starting cash in that file is not valid.';const L=ledger(pf);if(!L.ok){const e=L.errs[0];return e.why==='cash'?'Its trades spend more cash than it had (on '+e.t.date+').':'It sells '+(BY_ID[e.t.id]?.sym||e.t.id)+' units it never bought (on '+e.t.date+').'}return null}
 /* the single check: replay the whole ledger with the new trade in it */
 function checkTrade(pf,t){if(!(t.qty>0)||!(t.px>0)||!(t.amt>=0.01))return'Enter an amount of at least one cent.';
  const a=BY_ID[t.id];if(a&&a.ipoDate&&t.date<a.ipoDate)return'Not listed yet on that date.';
@@ -26,5 +37,6 @@ function checkTrade(pf,t){if(!(t.qty>0)||!(t.px>0)||!(t.amt>=0.01))return'Enter 
  if(e.why==='qty')return e.t===t?'You only hold '+fmtQty(e.held)+' '+(a?a.sym:t.id)+(t.bt?' on '+t.date:'')+'.':'This backdated trade would leave a later sell of '+(BY_ID[e.t.id]?.sym||e.t.id)+' on '+e.t.date+' without enough units.';
  return'That trade is not possible.'}
 function ledgerCashBefore(pf,t){const L=ledger({...pf,trades:(pf.trades||[]).filter(x=>x.date<t.date||(x.date===t.date&&(x.ts||0)<=t.ts))});return L.cash}
-function fmtQty(q){return q.toFixed(q<1?6:4).replace(/\.?0+$/,'')||'0'}
+function fmtQty(q){if(!(q>0))return'0';const s=q>=1?q.toFixed(4):q.toFixed(8);return s.replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'')}
 function addTrade(pf,t){return{...pf,trades:ledgerOrder([...(pf.trades||[]),t])}}
+function numStr(v){return(+v||0).toLocaleString('en-US',{useGrouping:false,maximumFractionDigits:10})}

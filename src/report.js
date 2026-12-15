@@ -32,10 +32,10 @@ function lotStory(L){const a=L.a;const m=mktRet(L.from,L.to);const own=m!=null?L
  return{s,main,m,own,mv,heads,evs}}
 function scorePf(pf,lots){const all=[...lots.closed,...lots.open].filter(l=>l.avg>0);if(!all.length)return null;
  let w=0,ex=0;all.forEach(l=>{const m=mktRet(l.from,l.to);const c=l.qty*l.avg;w+=c;ex+=c*(l.r-(m||0))});const alpha=w?ex/w:0;
- const wins=all.filter(l=>l.pl>0),loss=all.filter(l=>l.pl<0);const winRate=wins.length/all.length;const aw=wins.length?wins.reduce((s,l)=>s+l.pl,0)/wins.length:0,al=loss.length?-loss.reduce((s,l)=>s+l.pl,0)/loss.length:0;const payoff=al?aw/al:(aw>0?3:1);
+ const wins=all.filter(l=>l.pl>=0.005),loss=all.filter(l=>l.pl<=-0.005),dec=wins.length+loss.length;const winRate=dec?wins.length/dec:.5;const aw=wins.length?wins.reduce((s,l)=>s+l.pl,0)/wins.length:0,al=loss.length?-loss.reduce((s,l)=>s+l.pl,0)/loss.length:0;const payoff=al?aw/al:(aw>0?3:1);
  const tv=lots.open.reduce((s,l)=>s+l.v,0);const maxSh=tv?Math.max(...lots.open.map(l=>l.v/tv)):0;const nOpen=lots.open.length;
- const C=[['Beat the market',clamp(50+alpha*250,0,100),`Your picks did ${pct(Math.abs(alpha)).replace('+','')} ${alpha>=0?'better':'worse'} than the S&P 500 over the same dates (dollar-weighted).`,.4],
-  ['Win rate',winRate*100,`${wins.length} of ${all.length} positions are winners.`,.25],
+ const C=[['Beat the market',clamp(50+alpha*250,0,100),`While you held them, your picks did ${pct(Math.abs(alpha)).replace('+','')} ${alpha>=0?'better':'worse'} than the S&P 500 over the same dates (weighted by dollars invested).`,.4],
+  ['Win rate',winRate*100,dec?`${wins.length} of ${dec} positions with a gain or loss are winners.`:'No gains or losses yet.',.25],
   ['Winners vs losers',clamp(payoff/2*100,0,100),loss.length?`Your average win is ${money(aw)} and your average loss is ${money(al)} (${payoff.toFixed(2)} to 1).`:'No losing positions yet.',.2],
   ['Diversification',nOpen?clamp(100-Math.max(0,maxSh-.25)*150-(nOpen<3?25:0),0,100):60,nOpen?`Your largest holding is ${(maxSh*100).toFixed(0)}% of what you hold, across ${nOpen} position${nOpen===1?'':'s'}.`:'All cash right now.',.15]];
  const total=Math.round(C.reduce((s,c)=>s+c[1]*c[3],0));const grade=total>=85?'A':total>=70?'B':total>=55?'C':total>=40?'D':'F';
@@ -46,7 +46,7 @@ function PerfRing({v,grade}){const r=46,c=2*Math.PI*r,col=v>=70?'var(--up)':v>=5
 function LotCard({L,closed,go,trade}){const a=L.a;const S=lotStory(L);const H=closed?null:holdView(L);const since=closed?curPx(a)/L.px-1:null;
  return html`<div class="card rpt">
   <div class="rpt-h"><div><button class="sym linkbtn" style=${{fontSize:'18px',color:'var(--ink)'}} onClick=${()=>go(a)}>${a.sym}</button> <span class="mut">${a.name}</span>${!closed?html`<${PfIcons} a=${a}/>`:''}${L.bt?html` <span class="tag model">backtest</span>`:''}
-    <div class="note">${closed?`Sold ${L.qty.toFixed(L.qty<1?6:2)} on ${L.to} at ${fmtPx(L.px)}`:`${L.qty.toFixed(L.qty<1?6:2)} units · now ${fmtPx(L.px)}`}</div></div>
+    <div class="note">${closed?`Sold ${fmtQty(L.qty)} on ${L.to} at ${fmtPx(L.px)}`:`${fmtQty(L.qty)} units · now ${fmtPx(L.px)}`}</div></div>
    <div style=${{textAlign:'right'}}><div class=${L.pl>=0?'up':'dn'} style=${{fontSize:'20px',fontWeight:800}}>${L.pl>=0?'+':''}${money(L.pl)}</div><${Chg} v=${L.r}/></div></div>
   <p style=${{margin:'10px 0 4px'}}>${S.s}</p><p class="note" style=${{marginTop:0}}><b>${L.pl>=0?'Why it made money':'Why it lost money'}:</b> ${S.main}</p>
   ${S.mv.length?html`<div class="rpt-k">Biggest swings while you ${closed?'held':'hold'} it</div><div class="rpt-mv">${S.mv.map(mv=>{const b=moveBrief(a,mv);return html`<button class="rpt-sw" onClick=${()=>openMove(a,mv)}><span class=${mv.r>=0?'up':'dn'}><b>${mv.r>=0?'▲':'▼'} ${pct(mv.r)}</b></span> <span class="mut">${mv.from} → ${mv.d}</span><div>${(b.heads.find(h=>h.k!=='market')||b.heads.find(h=>h.k==='market'&&h.tone&&Math.sign(h.tone)===Math.sign(mv.r))||{t:b.why}).t}</div><i>Open the news for these days</i></button>`})}</div>`:''}

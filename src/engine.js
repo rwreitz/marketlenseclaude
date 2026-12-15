@@ -283,7 +283,7 @@ function ipoForecast(x){const mid=(x.lo+x.hi)/2,size=mid*x.sh;const tier=/Goldma
 /* ---------- formatting ---------- */
 function fmtPx(p){if(p==null||isNaN(p))return'—';const a=Math.abs(p);return a>=1000?p.toLocaleString('en-US',{maximumFractionDigits:2,minimumFractionDigits:2}):a>=1?p.toFixed(2):a>=.01?p.toFixed(4):p.toPrecision(3)}
 function pct(x,d=1){if(x==null||isNaN(x))return'—';return(x>=0?'+':'')+(x*100).toFixed(d)+'%'}
-function money(x){return(x<0?'-$':'$')+Math.abs(x).toLocaleString('en-US',{maximumFractionDigits:2,minimumFractionDigits:2})}
+function money(x){if(Math.abs(x)<0.005)x=0;return(x<0?'-$':'$')+Math.abs(x).toLocaleString('en-US',{maximumFractionDigits:2,minimumFractionDigits:2})}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 const CLS_LABEL={stock:'Stock',etf:'ETF',crypto:'Crypto',future:'Futures',metal:'Metals'};
 function srcOf(a){return a.liveSeries?{tag:'live',t:a.liveSrc}:a.Y?{tag:'real',t:'Real Yahoo Finance data as of '+a.Y.d+': price, 25 historical closes over 5 years, volatility, RSI, moving averages, MACD, drawdown and headlines. Daily candles between the real checkpoints are interpolated.'}:a.ref?{tag:'ref',t:'Reference close '+LAST_CLOSE+' ('+SRC[a.ref.src].t+'); history modeled'}:{tag:'model',t:'Modeled demo data'}}
