@@ -35,7 +35,7 @@ function pfCurve(pf){if(!pf.trades.length)return[];const TR=ledgerOrder(pf.trade
  return out}
 function pfStats(pf){const {P,cash}=positions(pf);let val=0;for(const id in P){const a=BY_ID[id];if(P[id].qty>1e-9&&a)val+=P[id].qty*curPxNow(a)}const eq=cash+val;
  const curve=pfCurve(pf);const n=curve.length;const back=k=>n>k?curve[n-1-k].v:pf.start;
- const ytd=(()=>{const i=curve.findIndex(x=>x.d>'2025-12-31');return i>0?curve[i-1].v:pf.start})();
+ const ytd=(()=>{const i=curve.findIndex(x=>x.d>ytdBase());return i>0?curve[i-1].v:pf.start})();
  const per=[['1D',eq/back(1)-1],['1W',eq/back(5)-1],['1M',eq/back(21)-1],['3M',eq/back(63)-1],['YTD',eq/ytd-1],['Since start',eq/pf.start-1]];
  const bench=n?curve[n-1].b:pf.start;
  return{eq,cash,val,ret:eq/pf.start-1,vsSpy:n?(eq/pf.start-1)-(bench/pf.start-1):0,curve,per,P,trades:pf.trades.length,first:pf.trades[0]?.date}}

@@ -9,18 +9,19 @@ function mktRet(from,to){const s=BY_ID.SPY;if(!s||!from)return null;const p0=pri
 function grpOf(a){return a.cls==='etf'||a.cls==='stock'?'stocks':(a.fut||a.id==='HG')?'fut':a.cls}
 function holdView(L){const a=L.a;const F=forecast(a,21);const T=trackRecord(grpOf(a),21);const base=trackBase(grpOf(a),21);const edge=T&&T.n>=12&&base!=null?T.hit-Math.max(base,1-base):null;
  const sa=sentAlert(a),en=earnNext(a),why=[];let v='Hold',tone='good';
- const pu=F.pUp,rr=F.rr;
- why.push(`The model gives ${a.sym} a ${(pu*100).toFixed(0)}% chance of being higher in a month, with a median outlook of ${pct(F.er)} and a reward-to-risk of 1 : ${rr.toFixed(2)}.`);
- if(pu<=.45&&rr<.9){v='Consider selling';tone='bad';why.push('Both the odds and the reward-to-risk lean against holding.')}
- else if(L.r<=-.2&&pu<.5){v='Consider selling';tone='bad';why.push(`It is down ${pct(-L.r).replace('+','')} from your cost and the outlook is not positive. Many traders cut a loser at −15% to −20% so it can't get worse.`)}
- else if(sa&&sa.news&&pu<.5){v='Consider trimming';tone='mid';why.push('News tone has turned negative while the outlook is soft.')}
- else if(L.r>=.3&&pu<.5){v='Consider taking some profit';tone='mid';why.push(`You are up ${pct(L.r)} and momentum is fading. Selling part locks in some of the gain.`)}
- else if(pu>=.55&&rr>=1.1){why.push('Odds and reward-to-risk both favor holding.')}
- else{why.push('The signals are mixed, so there is no strong reason to change course.')}
- if(sa&&!(sa.news&&pu<.5))why.push(sa.news?'Watch the negative news tone (red alert on your portfolio).':'Social mood looks bearish (an estimate).');
- if(en&&en.days<=14)why.push(`Earnings are due in ${en.days} day${en.days===1?'':'s'} (${en.d}): expect a bigger move than usual either way.`);
- const conf=edge==null?'Low':edge>.06?'Higher':edge>.02?'Moderate':'Low';
- const confWhy=edge==null?'Not enough real history to test the model here.':`In walk-forward tests on real prices, the model's 1-month direction calls for ${{stocks:'stocks & ETFs',fut:'futures',crypto:'crypto',metal:'metals'}[grpOf(a)]||'this group'} were right ${(T.hit*100).toFixed(0)}% of the time, against ${(Math.max(base,1-base)*100).toFixed(0)}% for always guessing the common direction.`;
+ const pu=F.pUp,rr=F.rr,tr=F.f.trend||0,w=L.w||0;
+ why.push(`Model view for the next month: ${(pu*100).toFixed(0)}% chance of a gain, median ${pct(F.er)}, likely range ${fmtPx(F.p10)} to ${fmtPx(F.p90)} (10th to 90th percentile).`);
+ why.push(tr>.2?`The trend is up: the price is above its 50- and 200-day averages.`:tr<-.2?`The trend is down: the price is below its 50- and 200-day averages.`:`The trend is flat: the price sits near its 50- and 200-day averages.`);
+ if(L.r<=-.15&&tr<-.2){v='Consider selling';tone='bad';why.push(`It is down ${pct(-L.r).replace('+','')} from your cost and still in a downtrend. A common rule is to cut a loss at 15% to 20% before it grows.`)}
+ else if(w>.35){v='Consider trimming';tone='mid';why.push(`It is ${(w*100).toFixed(0)}% of your holdings. Trimming below about 25% limits how much one name can hurt you.`)}
+ else if(en&&en.days<=7&&w>.15){v='Consider trimming before earnings';tone='mid';why.push(`Earnings are due in ${en.days} day${en.days===1?'':'s'} and this is a large position (${(w*100).toFixed(0)}% of holdings). Report days can gap several percent overnight.`)}
+ else if(L.r>=.3&&tr<0){v='Consider taking some profit';tone='mid';why.push(`You are up ${pct(L.r)} and the trend is weakening. Selling part locks in some of the gain.`)}
+ else if(sa&&sa.news&&tr<0){v='Consider trimming';tone='mid';why.push('News tone has turned negative while the trend is down.')}
+ else{why.push(L.r<0?'The loss is within a normal range and nothing else calls for action, so holding is reasonable.':'Nothing calls for action, so holding is reasonable.')}
+ if(sa&&!(sa.news&&tr<0&&v==='Consider trimming'))why.push(sa.news?'Watch the negative news tone (red alert on your portfolio).':'Social mood looks bearish (an estimate based on price action).');
+ if(en&&en.days<=14&&!v.includes('earnings'))why.push(`Earnings are due in ${en.days} day${en.days===1?'':'s'} (${en.d}): expect a bigger move than usual either way.`);
+ const conf=F.edge.label;
+ const confWhy=edge==null?'Not enough real history to test the model here.':`In walk-forward tests on real prices, the model's trend-and-momentum direction calls over 1 month for ${{stocks:'stocks & ETFs',fut:'futures',crypto:'crypto',metal:'metals'}[grpOf(a)]||'this group'} were right ${(T.hit*100).toFixed(0)}% of the time, against ${(Math.max(base,1-base)*100).toFixed(0)}% for always guessing the common direction.`;
  return{v,tone,why,conf,confWhy,F}}
 function lotStory(L){const a=L.a;const m=mktRet(L.from,L.to);const own=m!=null?L.r-m:null;
  const mv=realMoves(a,L.from,4).filter(x=>x.d>=L.from&&x.d<=L.to).sort((p,q)=>Math.abs(q.r)-Math.abs(p.r)).slice(0,3);
@@ -53,13 +54,13 @@ function LotCard({L,closed,go,trade}){const a=L.a;const S=lotStory(L);const H=cl
   ${S.heads.length?html`<div class="rpt-k">Headlines about ${a.sym} since you bought</div><div class="news">${S.heads.slice(0,4).map(n=>html`<div class=${n.tone>0?'pos':n.tone<0?'neg':''}><${NewsLink} n=${{t:n.t,s:n.s,d:n.d,q:n.t,sym:a.sym,tag:'live',u:n.u,tone:n.tone}}/><div class="note">${n.s} · ${n.d}${n.tone?n.tone>0?' · good news':' · bad news':''}</div></div>`)}</div>`:''}
   ${S.evs.length?html`<div class="rpt-k">Market events in that time</div><ul class="newsl">${S.evs.map(e=>html`<li><b>${e.d}:</b> ${e.t}</li>`)}</ul>`:''}
   ${!S.heads.length&&!S.mv.length?html`<p class="note">No stored articles for these dates. <a href=${'https://www.google.com/search?tbm=nws&q='+encodeURIComponent(a.name+(a.cls==='crypto'?'':' stock'))} target="_blank" rel="noopener">Search the news ↗</a></p>`:''}
-  ${H?html`<div class=${'rpt-v '+H.tone}><div style=${{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap',alignItems:'center'}}><b style=${{fontSize:'16px'}}>${H.v}</b><span class="mut">Confidence: <b>${H.conf}</b></span></div><ul class="newsl" style=${{marginBottom:'4px'}}>${H.why.map(w=>html`<li>${w}</li>`)}</ul><div class="note">${H.confWhy}</div>
+  ${H?html`<div class=${'rpt-v '+H.tone}><div style=${{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap',alignItems:'center'}}><b style=${{fontSize:'16px'}}>${H.v}</b><span class="mut">Track record: <b>${H.conf}</b></span></div><ul class="newsl" style=${{marginBottom:'4px'}}>${H.why.map(w=>html`<li>${w}</li>`)}</ul><div class="note">${H.confWhy}</div>
    <div style=${{display:'flex',gap:'8px',marginTop:'8px'}}><button class="btn sm" onClick=${()=>trade(a,'sell')}>Sell</button><button class="btn sm" onClick=${()=>trade(a,'buy')}>Buy more</button><button class="btn sm" onClick=${()=>go(a)}>Open chart</button></div></div>`:''}
   ${closed?html`<div class="rpt-v ${since>0.02?'mid':since<-.02?'good':''}"><b>Since you sold:</b> ${a.sym} has moved <${Pct} v=${since}/> (now ${fmtPx(curPx(a))}). ${since<-.02?'Selling saved you money so far.':since>.02?'It has kept rising since, so holding would have paid more so far.':'About where you sold it.'}</div>`:''}
  </div>`}
 function Report({pf,go,trade}){const lots=useMemo(()=>pfLots(pf),[pf,LAST_CLOSE]);const sc=useMemo(()=>scorePf(pf,lots),[pf,lots]);
  if(!sc)return html`<div class="wrap" style=${{paddingTop:26}}><h1>How I'm doing</h1><div class="card"><p>No trades yet. Buy something with play money from any asset page, and this page will explain how each pick is doing and why.</p></div></div>`;
- const op=[...lots.open].sort((x,y)=>Math.abs(y.pl)-Math.abs(x.pl)),cl=[...lots.closed].reverse();
+ const tv=lots.open.reduce((s,l)=>s+l.v,0);lots.open.forEach(l=>l.w=tv?l.v/tv:0);const op=[...lots.open].sort((x,y)=>Math.abs(y.pl)-Math.abs(x.pl)),cl=[...lots.closed].reverse();
  return html`<div class="wrap" style=${{paddingTop:26}}>
   <div class="eyebrow">My stuff</div><h1 style=${{margin:'4px 0 14px'}}>How I'm doing</h1>
   <div class="card rpt-score"><${PerfRing} v=${sc.total} grade=${sc.grade}/>

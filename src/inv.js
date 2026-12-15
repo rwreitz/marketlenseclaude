@@ -11,10 +11,10 @@ const COT_SRC={t:'CFTC Commitments of Traders (Dec 8 2026 report)',u:'https://pu
 
 const PERF_P=[['1M',21],['3M',63],['YTD',null],['1Y',252],['3Y',756]];
 function retOf(a,p){ // real return of a universe asset over period p
- if(!a)return null;const c=closesOf(a);const n=c.length;if(p==='YTD'){const i0=nearIdx('2025-12-31')-(a._start||0);if(i0<0||i0>=n)return null;return c[n-1]/c[i0]-1}
+ if(!a)return null;const c=closesOf(a);const n=c.length;if(p==='YTD'){const i0=nearIdx(ytdBase())-(a._start||0);if(i0<0||i0>=n)return null;return c[n-1]/c[i0]-1}
  const k=PERF_P.find(x=>x[0]===p)[1];return n>k?c[n-1]/c[n-1-k]-1:null}
 function assetRet(sym,p){if(FUND_BY[sym])return FUND_BY[sym].r[p];return retOf(BY_ID[sym],p)}
-function cloneRet(h,p){let s=0,w=0;for(const [sym,wt] of h){const r=assetRet(sym,p);if(r==null||isNaN(r))continue;s+=wt*r;w+=Math.abs(wt)}return w?s/w:null}
+function cloneRet(h,p){let s=0,w=0;for(const [sym,wt] of h){const r=assetRet(sym,p);if(r==null||isNaN(r))continue;s+=wt>=0?wt*r:Math.abs(wt)*Math.max(-1,-r);w+=Math.abs(wt)}return w?s/w:null}
 function coverage(h){let t=0,c=0;for(const [sym,wt] of h){t+=Math.abs(wt);if(FUND_BY[sym]||BY_ID[sym])c+=Math.abs(wt)}return t?c/t:0}
 
 // Holdings: approximate top positions from public filings (13F, Form 4, annual letters, congressional disclosures).
@@ -99,7 +99,7 @@ function BigInvestors({go}){
  return html`<div class="wrap" style=${{paddingTop:26}}>
   <div class="eyebrow">Big investors & institutions</div>
   <h2 style=${{fontSize:32,marginTop:4}}>Who is winning, and what they own</h2>
-  <p class="mut" style=${{maxWidth:820}}>Ranks famous investors, institutions, funds, commodity players and crypto players by real performance over the period you pick. For people and firms, performance is a ${Tm('holdings clone','clone')}: their disclosed top holdings, weighted, priced with real Yahoo Finance closes. For funds and ETFs it is the fund's own real return. The S&P 500 (SPY) did <b class=${spy>=0?'up':'dn'}>${pct(spy)}</b> over the same period.</p>
+  <p class="mut" style=${{maxWidth:820}}>Ranks famous investors, institutions, funds, commodity players and crypto players by real performance over the period you pick. For people and firms, performance is a ${Tm('holdings clone','clone')}: their disclosed top holdings, weighted, priced with real Yahoo Finance closes. For funds and ETFs it is the fund's own real return. A clone backtests what they hold now, not their actual trades over the period, so it can differ from their real results. Short or put positions are counted as losing at most 100%. The S&P 500 (SPY) did <b class=${spy>=0?'up':'dn'}>${pct(spy)}</b> over the same period.</p>
   <div class="ctl" style=${{marginTop:12,display:'flex',gap:10,flexWrap:'wrap',alignItems:'end'}}>
    <div class="seg" role="tablist">${INV_TABS.map(([k,l])=>html`<button role="tab" aria-selected=${tab===k} class=${tab===k?'on':''} onClick=${()=>setTab(k)}>${l}</button>`)}</div>
    <label>Show<select value=${topN} onChange=${e=>setTopN(+e.target.value)}>${[5,10,15,20,25].map(n=>html`<option value=${n}>Top ${n}</option>`)}</select></label>

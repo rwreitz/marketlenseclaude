@@ -1,5 +1,6 @@
 /* ===== MarketLens engine: universe, data generation, forecasting ===== */
 let LAST_CLOSE = '2026-12-11';
+function ytdBase(){return (+LAST_CLOSE.slice(0,4)-1)+'-12-31'}
 const NDAYS = 1520;
 const SRC = {
   recap: {t:'Palma Futures weekly recap, Dec 13 2026', u:'https://palmafutures.substack.com/p/sunday-post-recap-and-week-ahead-629'},
@@ -20,7 +21,9 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 function normCdf(x){const t=1/(1+.2316419*Math.abs(x));const d=.3989423*Math.exp(-x*x/2);const p=d*t*(.3193815+t*(-.3565638+t*(1.781478+t*(-1.821256+t*1.330274))));return x>0?1-p:p}
 
 /* ---------- business-day calendar ---------- */
-const DATES=(()=>{const out=[];const d=new Date(LAST_CLOSE+'T12:00:00');while(out.length<NDAYS){const w=d.getDay();if(w&&w<6)out.push(d.toISOString().slice(0,10));d.setDate(d.getDate()-1)}return out.reverse()})();
+const NYSE_HOL=new Set(['2021-12-24','2022-01-17','2022-02-21','2022-04-15','2022-05-30','2022-06-20','2022-07-04','2022-09-05','2022-11-24','2022-12-26','2023-01-02','2023-01-16','2023-02-20','2023-04-07','2023-05-29','2023-06-19','2023-07-04','2023-09-04','2023-11-23','2023-12-25','2024-01-01','2024-01-15','2024-02-19','2024-03-29','2024-05-27','2024-06-19','2024-07-04','2024-09-02','2024-11-28','2024-12-25','2025-01-01','2025-01-09','2025-01-20','2025-02-17','2025-04-18','2025-05-26','2025-06-19','2025-07-04','2025-09-01','2025-11-27','2025-12-25','2026-01-01','2026-01-19','2026-02-16','2026-04-03','2026-05-25','2026-06-19','2026-07-03','2026-09-07','2026-11-26','2026-12-25','2027-01-01','2027-01-18','2027-02-15','2027-03-26','2027-05-31','2027-06-18','2027-07-05','2027-09-06','2027-11-25','2027-12-24']);
+function isTD(s){const w=new Date(s+'T12:00:00').getDay();return w>0&&w<6&&!NYSE_HOL.has(s)}
+const DATES=(()=>{const out=[];const d=new Date(LAST_CLOSE+'T12:00:00');while(out.length<NDAYS){const s=d.toISOString().slice(0,10);if(isTD(s))out.push(s);d.setDate(d.getDate()-1)}return out.reverse()})();
 const DIDX=Object.fromEntries(DATES.map((d,i)=>[d,i]));
 function nearIdx(ds){if(DIDX[ds]!=null)return DIDX[ds];let lo=0,hi=DATES.length-1;while(lo<hi){const m=(lo+hi)>>1;if(DATES[m]<ds)lo=m+1;else hi=m}return lo}
 
@@ -82,7 +85,7 @@ UNIVERSE.forEach(a=>{const r=YREAL[a.id];if(!r)return;const Y={};YK.forEach((k,i
  a.Y=Y;if(Y.v252>0)a.ivol=Y.v252/1e4*Math.sqrt(a.cls==='crypto'?365:252);
  if(YNEWS[a.id])a.ynews=YNEWS[a.id].map(([t,s,d])=>({t,s,d}));
  if(Y.cur==='USX')a.sub=(a.sub||'')+' · quoted in US cents';});
-function ybd(a,k){return a.cls==='crypto'?Math.round(k*5/7):k} // bars back -> business days back
+function ybd(a,k){if(a.cls!=='crypto')return k;const d=new Date(LAST_CLOSE+'T12:00:00');d.setDate(d.getDate()-k);const s=d.toISOString().slice(0,10);let n=0;for(let i=DATES.length-1;i>=0&&DATES[i]>s;i--)n++;return n} // bars back -> business days back
 const BY_SLUG=Object.fromEntries(UNIVERSE.map(a=>[a.slug,a]));
 const SPECIFIC={NVDA:{'2023-05-25':.24,'2025-01-27':-.17},META:{'2022-02-03':-.26,'2023-02-02':.23},'BRK.B':{},TSLA:{'2024-10-24':.22,'2024-11-06':.15},PLTR:{'2024-11-05':.23}};
 
@@ -148,11 +151,11 @@ const INVESTORS=[
 ];
 function demoSignals(a){
  if(a._sig)return a._sig;const r=rng(hash(a.id+'s'));const c=closesOf(a);const n=c.length;const r21=n>22?c[n-1]/c[n-22]-1:0;
- const s={sent:clamp(Math.tanh(r21/.08)*.5+gauss(r)*.3,-1,1),sentSrc:'model',
+ const s={sent:clamp(Math.tanh(r21/.08)*.5,-1,1),sentSrc:'model',
   insider:a.cls==='stock'?clamp(-.12+gauss(r)*.3,-1,1):null,insSrc:'model',
   analyst:(a.cls==='stock')?clamp(.2+gauss(r)*.3,-1,1):null,anSrc:'model',
   smart:SMART[a.id]?SMART[a.id].reduce((x,m)=>x+m[2],0):null,smartNotes:SMART[a.id]||[],
-  social:clamp(Math.tanh(r21/.1)*.4+gauss(r)*.35,-1,1)};
+  social:clamp(Math.tanh(r21/.1),-1,1),socialSrc:'Estimate: there is no social-media feed, so this tracks the last month of price action'};s.insider=null;s.analyst=null;
  if(a.cls==='crypto'||a.cls==='future'||a.cls==='metal'||a.cls==='etf'){s.insider=null}
  if(s.smart==null&&typeof COT!=='undefined'&&COT[a.id]){const cs=cotSignal(a.id);s.smart=cs.v;s.smartNotes=[['cot',cs.note,cs.v]]}
  if(a.Y&&a.Y.nc>0){s.sent=clamp(a.Y.nt/Math.max(4,a.Y.nc)*1.6,-1,1);s.sentSrc='Yahoo Finance headlines ('+a.Y.nc+' recent stories), keyword tone'}
@@ -184,27 +187,33 @@ function forecast(a,h,risk='balanced'){
  const R=Y&&Y.rsi!=null?Y.rsi:rsi(c);f.rsi=clamp((50-R)/35,-1,1);
  f.macd=Math.tanh((Y&&Y.mh!=null?Y.mh/1e4:macdHist(c)/px)/sd*2);
  const sl=Y&&Y.sl1!=null?(h>252&&Y.sl3!=null?Y.sl3:Y.sl1)/1e5:slope(c,Math.min(n,Math.max(2*h,252)));f.drift=Math.tanh(sl*252/(sd*Math.sqrt(252)));
- f.sent=sig.sent;f.social=sig.social;f.insider=sig.insider;f.analyst=sig.analyst;f.smart=sig.smart!=null?clamp(sig.smart,-1,1):null;
+ f.sent=sig.sentSrc!=='model'?sig.sent:null;f.social=null;f.insider=sig.insSrc&&sig.insSrc!=='model'?sig.insider:null;f.analyst=sig.anSrc&&sig.anSrc!=='model'?sig.analyst:null;f.smart=sig.smart!=null?clamp(sig.smart,-1,1):null;
  const W=weights(h);let S=0,wt=0;const contrib={};
  for(const k in W){if(f[k]==null||isNaN(f[k]))continue;contrib[k]=W[k]*f[k];S+=contrib[k];wt+=W[k]}
  S/=wt;for(const k in contrib)contrib[k]/=wt;
- const sh=sd*Math.sqrt(h);
- const mu=Math.log(1+BASE[a.cls])*h/252*.6+S*.45*sh;
+ const cal=a.cls==='crypto'?7/5:1,sh=sd*Math.sqrt(h*cal);const E=edgeOf(a,h);
+ const base=Math.log(1+BASE[a.cls])*h/252*.6,sigMax=S*.45*sd*Math.sqrt(Math.min(h,63)*cal);
+ const mu=base+sigMax*E.k,rawMu=base+sigMax;
  const er=Math.exp(mu)-1,pUp=normCdf(mu/sh);
  const q=z=>px*Math.exp(mu+z*sh);
- const target=q(.8416),stop=px*Math.exp(-Math.min(.5,Math.max(.75*sh,1.5*sd))),rr=Math.max(0,(target-px)/(px-stop));
+ const target=q(.8416),stop=q(-.8416),up=Math.log(target/px),dn=Math.log(px/stop),rr=dn<=1e-9?9.99:Math.max(0,Math.min(9.99,up/dn));
  const volA=sd*Math.sqrt(a.cls==='crypto'?365:252),dd=Y&&Y.dd!=null?Y.dd/1e3:maxDD(c,252);
- let rank=risk==='aggressive'?mu*3+S*.2:risk==='conservative'?mu/sh-volA*.8+dd*.5:mu/sh;
+ let rank=risk==='aggressive'?rawMu*3+S*.2:risk==='conservative'?rawMu/sh-volA*.8+dd*.5:rawMu/sh;
  let agree=0,tw=0;for(const k in contrib){tw+=Math.abs(contrib[k]);if(Math.sign(contrib[k])===Math.sign(S))agree+=Math.abs(contrib[k])}
- const conf=Math.round(clamp(30+45*(tw?agree/tw:0)+25*Math.min(1,n/(h*2+252))-(a.liveSeries||a.Y?0:5),5,95));
+ const conf=E.n>=12?Math.round(E.hit*100):50;
  const past=n>h?px/c[n-1-h]-1:NaN;
  const riskLvl=volA<.22?'Low':volA<.45?'Medium':volA<.8?'High':'Very high';
- return{a,h,px,S,f,contrib,mu,sh,er,pUp,p10:q(-1.2816),p50:q(0),p90:q(1.2816),target,stop,rr,volA,dd,rsi:R,score:Math.round(50+50*Math.tanh(rank*1.2)),rank,conf,past,riskLvl}}
-function rrClass(rr){return rr>=1.5?'rr-good':rr>=.9?'rr-mid':'rr-bad'}
+ return{a,h,px,S,f,contrib,mu,sh,edge:E,er,pUp,p10:q(-1.2816),p50:q(0),p90:q(1.2816),target,stop,rr,volA,dd,rsi:R,score:Math.round(50+50*Math.tanh(rank*1.2)),rank,conf,past,riskLvl}}
+function edgeOf(a,h){const g=a.cls==='etf'||a.cls==='stock'?'stocks':(a.fut||a.id==='HG')?'fut':a.cls;const key='e|'+g+'|'+h;if(TR_CACHE[key])return TR_CACHE[key];
+ let T=null,b=null;try{T=trackRecord(g,h);b=trackBase(g,h)}catch(err){}
+ if(!T||T.n<12||b==null)return TR_CACHE[key]={g,n:T?T.n:0,hit:null,base:b,edge:null,k:0,label:'Not enough history to test'};
+ const bar=Math.max(b,1-b),edge=T.hit-bar,k=edge>.02?Math.min(1,edge/.08):0;
+ return TR_CACHE[key]={g,n:T.n,hit:T.hit,base:b,bar,edge,k,label:edge>.06?'Proven edge':edge>.02?'Slight edge':'No proven edge'}}
+function rrClass(rr){return rr>=1.25?'rr-good':rr>=.95?'rr-mid':'rr-bad'}
 function rationale(F){const ks=Object.entries(F.contrib).sort((x,y)=>Math.abs(y[1])-Math.abs(x[1]));const pos=ks.filter(([,v])=>v>0).slice(0,3),neg=ks.filter(([,v])=>v<0).slice(0,2);
  const P={mom:'price momentum is strong relative to its volatility',trend:'price sits above its 50- and 200-day averages',rsi:'RSI shows it is oversold, which tends to snap back short term',macd:'MACD is turning up',drift:'the long-run log-price trend is rising',sent:'news tone is positive',social:'social chatter is bullish',insider:'insiders have been net buyers',analyst:'analysts lean Buy',smart:'notable investors have been adding'};
  const N={mom:'momentum is weak',trend:'it trades below key moving averages',rsi:'RSI is overbought',macd:'MACD is rolling over',drift:'the long-run trend is down',sent:'news tone is negative',social:'social chatter is bearish',insider:'insiders have been selling',analyst:'analysts are cautious',smart:'notable investors have been selling'};
- let t=pos.length?'Picked because '+pos.map(([k])=>P[k]).join(', ')+'.':'No strong bullish factors.';if(neg.length)t+=' Offsetting: '+neg.map(([k])=>N[k]).join(', ')+'.';
+ let t=pos.length?'In favor: '+pos.map(([k])=>P[k]).join(', ')+'.':'No strong bullish signals.';if(neg.length)t+=' Against: '+neg.map(([k])=>N[k]).join(', ')+'.';t+=F.edge&&F.edge.k>0?'':' These signals have not beaten a simple guess in past tests for this group, so the odds shown lean on the long-run average.';
  t+=` Risk is ${F.riskLvl.toLowerCase()} (annualized volatility ${(F.volA*100).toFixed(0)}%, worst 1-year drawdown ${(F.dd*100).toFixed(0)}%).`;return t}
 
 /* ---------- history: biggest moves with reasons ---------- */
@@ -223,11 +232,11 @@ function trackRecord(group,h){const key=group+'|'+h;if(TR_CACHE[key])return TR_C
 function trackBase(group,h){const k='b|'+group+'|'+h;if(TR_CACHE[k]!=null)return TR_CACHE[k];let u=0,m=0;for(const a of UNIVERSE){if(!a.Y||!(group==='all'||(group==='stocks'?(a.cls==='stock'||a.cls==='etf'):group==='fut'?(!!a.fut||a.id==='HG'):a.cls===group)))continue;const M=anchorsOf(a);const hb=h;for(const [o,lo] of M){const t=M.find(p=>p[0]>o&&Math.abs(p[0]-(o+hb))<=Math.max(0,hb*.15));if(!t)continue;if(coreSignal(M,t[0])==null)continue;m++;if(lo>t[1])u++}}return TR_CACHE[k]=m?u/m:null}
 function nowSignal(a){const M=anchorsOf(a);return M?coreSignal(M,0):null}
 /* ---------- refresh: roll the calendar forward and re-anchor every asset on new quotes ---------- */
-function bdaysBetween(d0,d1){let k=0;const t=new Date(d0+'T12:00:00');while(true){t.setDate(t.getDate()+1);const s=t.toISOString().slice(0,10);if(s>d1)break;const w=t.getDay();if(w&&w<6)k++}return k}
+function bdaysBetween(d0,d1){let k=0;const t=new Date(d0+'T12:00:00');while(true){t.setDate(t.getDate()+1);const s=t.toISOString().slice(0,10);if(s>d1)break;if(isTD(s))k++}return k}
 const REFRESH_HOOKS=[];
 function applyRefresh(newDate,quotes){ // quotes: {id:{px, prev?}}
  const k=newDate>LAST_CLOSE?bdaysBetween(LAST_CLOSE,newDate):0;
- if(k>0){const add=[];const t=new Date(LAST_CLOSE+'T12:00:00');while(add.length<k){t.setDate(t.getDate()+1);const w=t.getDay();if(w&&w<6)add.push(t.toISOString().slice(0,10))}
+ if(k>0){const add=[];const t=new Date(LAST_CLOSE+'T12:00:00');while(add.length<k){t.setDate(t.getDate()+1);const s=t.toISOString().slice(0,10);if(isTD(s))add.push(s)}
   DATES.splice(0,k);DATES.push(...add);for(const key in DIDX)delete DIDX[key];DATES.forEach((d,i)=>DIDX[d]=i);LAST_CLOSE=DATES[DATES.length-1]}
  let n=0;
  for(const a of UNIVERSE){const q=quotes[a.id];const Y=a.Y;

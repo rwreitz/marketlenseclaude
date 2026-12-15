@@ -1,12 +1,12 @@
 /* ---------- Glossary: every term gets a plain-English popup ---------- */
 const GLOSS={
- score:['MarketLens score','A 0 to 100 rating that blends all the signals below, weighted for the chosen horizon. Above 65 is strong, below 45 is weak.'],
- rr:['Reward : risk (R:R)','How much you could gain for each $1 you risk. MarketLens divides the upside to the target by the downside to the stop. 1 : 2 means $2 of potential gain per $1 of risk; 1 : 1.5 or better is shown green.'],
- target:['Target','The price the forecast reaches in a good-but-realistic case (the 80th percentile): only about 1 in 5 outcomes do better.'],
- stop:['Stop (stop-loss)','A price where you would sell to cap your loss. MarketLens sets it about one typical move (one volatility unit) below today\'s price for the horizon.'],
- er:['Expected return','The forecast\'s average gain or loss over the chosen horizon, before fees and taxes.'],
- pup:['Chance of gain (P(up))','The model\'s probability that the price ends the horizon higher than today.'],
- conf:['Confidence','How much the signals agree with each other and how much price history backs them. Higher means the signals point the same way.'],
+ score:['MarketLens score','A 0 to 100 ranking that blends the price signals (momentum, trend, RSI, MACD, drift), real headline tone and notable-investor positioning, weighted for the chosen horizon. It orders assets; it is not a probability. Check the track record before relying on it.'],
+ rr:['Reward : risk (R:R)','Potential gain for each $1 of potential loss. MarketLens divides the move up to the target by the move down to the stop (measured as compounded percentage moves). 2.00 : 1 means about $2 of potential gain per $1 at risk; 1.00 : 1 is even. The target and stop are matching percentiles, so R:R is above 1 only when the forecast leans upward. Capped at 9.99.'],
+ target:['Target','The 80th-percentile forecast price: about 1 in 5 outcomes end higher.'],
+ stop:['Stop (stop-loss)','The 20th-percentile forecast price: about 1 in 5 outcomes end lower. Selling there caps the loss in the worst fifth of outcomes.'],
+ er:['Median change','The middle forecast outcome over the horizon: half of the model\'s scenarios end above it and half below, before fees and taxes. It is not a promise; the p10 to p90 range shows how wide outcomes can be.'],
+ pup:['Chance of gain (P(up))','The model\'s probability that the price ends the horizon higher than today, calibrated to its track record. Near 50% means a coin flip.'],
+ conf:['Track record','How MarketLens\'s trend-and-momentum signal has actually done: tested on real past closes using only data known at the time. "Proven edge" means it called direction more often than always guessing the usual direction; "No proven edge" means it did not, so the forecast leans on the long-run average.'],
  risklvl:['Risk level','Based on annualized volatility: Low under 22%, Medium to 45%, High to 80%, Very high above that.'],
  pct:['Percentiles (p10, p50, p90)','Points in the range of forecast outcomes. p10: only 10% of outcomes are lower. p50 (median): the middle outcome. p90: only 10% are higher.'],
  median:['Median','The middle forecast outcome: half of outcomes land above it and half below.'],
@@ -27,7 +27,7 @@ const GLOSS={
  vol:['Volatility (annualized)','How much the price typically swings in a year, as a percent. 20% is calm for a stock; crypto is often 50 to 80%.'],
  dd:['Max drawdown','The biggest fall from a peak to a later low over the period. It shows how painful the worst stretch was.'],
  sent:['News sentiment','Whether recent headlines about the asset are mostly positive or negative.'],
- social:['Social buzz','The tone of chatter on social platforms and community votes. Bullish = optimistic, bearish = pessimistic.'],
+ social:['Social buzz (estimate)','MarketLens has no social-media feed, so this is an estimate that tracks the last month of price action (crowds tend to cheer rallies and sour on drops). It is shown for context and is not used in the forecast. Use the StockTwits, Reddit and X links to see the real chatter.'],
  insider:['Insider activity','Buying and selling by a company\'s own executives and directors, reported on SEC Form 4. Insider buying is usually a stronger signal than selling.'],
  form4:['Form 4','The SEC filing insiders must submit within two business days of buying or selling their company\'s stock.'],
  analyst:['Analyst consensus','The balance of Buy, Hold and Sell ratings from Wall Street research analysts.'],
@@ -154,7 +154,7 @@ function NewsAlert({a,compact}){const al=newsAlert(a);if(!al)return null;const l
 /* move hotspot: the news behind a sharp chart move */
 const openMove=(a,mv)=>dispatchEvent(new CustomEvent('ml-move',{detail:{a,mv}}));
 const mdY=d=>{const [y,m,dd]=d.split('-');return m+'/'+dd+'/'+y};
-function MoveModal({a,mv,onClose}){const from=daysBefore(mv.from,2),to=daysBefore(mv.d,-3);const inWin=d=>d&&d>=from&&d<=to;
+function MoveModal({a,mv,onClose}){const from=daysBefore(mv.from,2),to=mv.d;const inWin=d=>d&&d>=from&&d<=to;
  const yn=(a.ynews||[]).filter(n=>inWin(n.d));const mk=HEADLINES.filter(n=>inWin(n.d));const evs=EVENTS.filter(e=>inWin(e.d));
  const q=encodeURIComponent((a.cls==='crypto'?a.name:a.name+' stock'));const gn='https://www.google.com/search?tbm=nws&q='+q+'&tbs='+encodeURIComponent('cdr:1,cd_min:'+mdY(from)+',cd_max:'+mdY(to));
  const yf=a.cls==='crypto'?'https://www.coingecko.com/en/coins/'+(a.cg||a.name.toLowerCase()):'https://finance.yahoo.com/quote/'+encodeURIComponent((a.ysym||a.sym).replace('.','-'))+'/news/';
@@ -182,6 +182,6 @@ const HEADLINES=[
 ];
 
 /* short brief of a chart move for the hover card */
-function moveBrief(a,mv){const from=daysBefore(mv.from,2),to=daysBefore(mv.d,-3);const inWin=d=>d&&d>=from&&d<=to;
+function moveBrief(a,mv){const from=daysBefore(mv.from,2),to=mv.d;const inWin=d=>d&&d>=from&&d<=to;
  const yn=(a.ynews||[]).filter(n=>inWin(n.d)).map(n=>({t:n.t,s:n.s,k:'asset'}));const mk=HEADLINES.filter(n=>inWin(n.d)).map(n=>({t:n.t,s:'whole market',k:'market',tone:n.tone}));const ev=EVENTS.filter(e=>inWin(e.d)&&!HEADLINES.some(n=>n.d===e.d)).map(e=>({t:e.t,s:e.d,k:'event'}));
  const why=mv.ev?mv.ev.t+'. '+mv.ev.w:(/unconfirmed/i.test(mv.why)?mv.why:mv.why+' (unconfirmed)').replace('No dated event is stored for this window. ','').replace('Use the news search below to find the cause.','Click to search the news from these dates.');return{why:why.length>220?why.slice(0,217)+'…':why,heads:[...yn,...ev,...mk]}}

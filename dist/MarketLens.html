@@ -222,6 +222,7 @@ const YNEWS={"SPY":[["If Another Stock Market Crash Comes, History Says What Hap
 
 /* ===== MarketLens engine: universe, data generation, forecasting ===== */
 let LAST_CLOSE = '2026-12-11';
+function ytdBase(){return (+LAST_CLOSE.slice(0,4)-1)+'-12-31'}
 const NDAYS = 1520;
 const SRC = {
   recap: {t:'Palma Futures weekly recap, Dec 13 2026', u:'https://palmafutures.substack.com/p/sunday-post-recap-and-week-ahead-629'},
@@ -242,7 +243,9 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 function normCdf(x){const t=1/(1+.2316419*Math.abs(x));const d=.3989423*Math.exp(-x*x/2);const p=d*t*(.3193815+t*(-.3565638+t*(1.781478+t*(-1.821256+t*1.330274))));return x>0?1-p:p}
 
 /* ---------- business-day calendar ---------- */
-const DATES=(()=>{const out=[];const d=new Date(LAST_CLOSE+'T12:00:00');while(out.length<NDAYS){const w=d.getDay();if(w&&w<6)out.push(d.toISOString().slice(0,10));d.setDate(d.getDate()-1)}return out.reverse()})();
+const NYSE_HOL=new Set(['2021-12-24','2022-01-17','2022-02-21','2022-04-15','2022-05-30','2022-06-20','2022-07-04','2022-09-05','2022-11-24','2022-12-26','2023-01-02','2023-01-16','2023-02-20','2023-04-07','2023-05-29','2023-06-19','2023-07-04','2023-09-04','2023-11-23','2023-12-25','2024-01-01','2024-01-15','2024-02-19','2024-03-29','2024-05-27','2024-06-19','2024-07-04','2024-09-02','2024-11-28','2024-12-25','2025-01-01','2025-01-09','2025-01-20','2025-02-17','2025-04-18','2025-05-26','2025-06-19','2025-07-04','2025-09-01','2025-11-27','2025-12-25','2026-01-01','2026-01-19','2026-02-16','2026-04-03','2026-05-25','2026-06-19','2026-07-03','2026-09-07','2026-11-26','2026-12-25','2027-01-01','2027-01-18','2027-02-15','2027-03-26','2027-05-31','2027-06-18','2027-07-05','2027-09-06','2027-11-25','2027-12-24']);
+function isTD(s){const w=new Date(s+'T12:00:00').getDay();return w>0&&w<6&&!NYSE_HOL.has(s)}
+const DATES=(()=>{const out=[];const d=new Date(LAST_CLOSE+'T12:00:00');while(out.length<NDAYS){const s=d.toISOString().slice(0,10);if(isTD(s))out.push(s);d.setDate(d.getDate()-1)}return out.reverse()})();
 const DIDX=Object.fromEntries(DATES.map((d,i)=>[d,i]));
 function nearIdx(ds){if(DIDX[ds]!=null)return DIDX[ds];let lo=0,hi=DATES.length-1;while(lo<hi){const m=(lo+hi)>>1;if(DATES[m]<ds)lo=m+1;else hi=m}return lo}
 
@@ -304,7 +307,7 @@ UNIVERSE.forEach(a=>{const r=YREAL[a.id];if(!r)return;const Y={};YK.forEach((k,i
  a.Y=Y;if(Y.v252>0)a.ivol=Y.v252/1e4*Math.sqrt(a.cls==='crypto'?365:252);
  if(YNEWS[a.id])a.ynews=YNEWS[a.id].map(([t,s,d])=>({t,s,d}));
  if(Y.cur==='USX')a.sub=(a.sub||'')+' · quoted in US cents';});
-function ybd(a,k){return a.cls==='crypto'?Math.round(k*5/7):k} // bars back -> business days back
+function ybd(a,k){if(a.cls!=='crypto')return k;const d=new Date(LAST_CLOSE+'T12:00:00');d.setDate(d.getDate()-k);const s=d.toISOString().slice(0,10);let n=0;for(let i=DATES.length-1;i>=0&&DATES[i]>s;i--)n++;return n} // bars back -> business days back
 const BY_SLUG=Object.fromEntries(UNIVERSE.map(a=>[a.slug,a]));
 const SPECIFIC={NVDA:{'2023-05-25':.24,'2025-01-27':-.17},META:{'2022-02-03':-.26,'2023-02-02':.23},'BRK.B':{},TSLA:{'2024-10-24':.22,'2024-11-06':.15},PLTR:{'2024-11-05':.23}};
 
@@ -370,11 +373,11 @@ const INVESTORS=[
 ];
 function demoSignals(a){
  if(a._sig)return a._sig;const r=rng(hash(a.id+'s'));const c=closesOf(a);const n=c.length;const r21=n>22?c[n-1]/c[n-22]-1:0;
- const s={sent:clamp(Math.tanh(r21/.08)*.5+gauss(r)*.3,-1,1),sentSrc:'model',
+ const s={sent:clamp(Math.tanh(r21/.08)*.5,-1,1),sentSrc:'model',
   insider:a.cls==='stock'?clamp(-.12+gauss(r)*.3,-1,1):null,insSrc:'model',
   analyst:(a.cls==='stock')?clamp(.2+gauss(r)*.3,-1,1):null,anSrc:'model',
   smart:SMART[a.id]?SMART[a.id].reduce((x,m)=>x+m[2],0):null,smartNotes:SMART[a.id]||[],
-  social:clamp(Math.tanh(r21/.1)*.4+gauss(r)*.35,-1,1)};
+  social:clamp(Math.tanh(r21/.1),-1,1),socialSrc:'Estimate: there is no social-media feed, so this tracks the last month of price action'};s.insider=null;s.analyst=null;
  if(a.cls==='crypto'||a.cls==='future'||a.cls==='metal'||a.cls==='etf'){s.insider=null}
  if(s.smart==null&&typeof COT!=='undefined'&&COT[a.id]){const cs=cotSignal(a.id);s.smart=cs.v;s.smartNotes=[['cot',cs.note,cs.v]]}
  if(a.Y&&a.Y.nc>0){s.sent=clamp(a.Y.nt/Math.max(4,a.Y.nc)*1.6,-1,1);s.sentSrc='Yahoo Finance headlines ('+a.Y.nc+' recent stories), keyword tone'}
@@ -406,27 +409,33 @@ function forecast(a,h,risk='balanced'){
  const R=Y&&Y.rsi!=null?Y.rsi:rsi(c);f.rsi=clamp((50-R)/35,-1,1);
  f.macd=Math.tanh((Y&&Y.mh!=null?Y.mh/1e4:macdHist(c)/px)/sd*2);
  const sl=Y&&Y.sl1!=null?(h>252&&Y.sl3!=null?Y.sl3:Y.sl1)/1e5:slope(c,Math.min(n,Math.max(2*h,252)));f.drift=Math.tanh(sl*252/(sd*Math.sqrt(252)));
- f.sent=sig.sent;f.social=sig.social;f.insider=sig.insider;f.analyst=sig.analyst;f.smart=sig.smart!=null?clamp(sig.smart,-1,1):null;
+ f.sent=sig.sentSrc!=='model'?sig.sent:null;f.social=null;f.insider=sig.insSrc&&sig.insSrc!=='model'?sig.insider:null;f.analyst=sig.anSrc&&sig.anSrc!=='model'?sig.analyst:null;f.smart=sig.smart!=null?clamp(sig.smart,-1,1):null;
  const W=weights(h);let S=0,wt=0;const contrib={};
  for(const k in W){if(f[k]==null||isNaN(f[k]))continue;contrib[k]=W[k]*f[k];S+=contrib[k];wt+=W[k]}
  S/=wt;for(const k in contrib)contrib[k]/=wt;
- const sh=sd*Math.sqrt(h);
- const mu=Math.log(1+BASE[a.cls])*h/252*.6+S*.45*sh;
+ const cal=a.cls==='crypto'?7/5:1,sh=sd*Math.sqrt(h*cal);const E=edgeOf(a,h);
+ const base=Math.log(1+BASE[a.cls])*h/252*.6,sigMax=S*.45*sd*Math.sqrt(Math.min(h,63)*cal);
+ const mu=base+sigMax*E.k,rawMu=base+sigMax;
  const er=Math.exp(mu)-1,pUp=normCdf(mu/sh);
  const q=z=>px*Math.exp(mu+z*sh);
- const target=q(.8416),stop=px*Math.exp(-Math.min(.5,Math.max(.75*sh,1.5*sd))),rr=Math.max(0,(target-px)/(px-stop));
+ const target=q(.8416),stop=q(-.8416),up=Math.log(target/px),dn=Math.log(px/stop),rr=dn<=1e-9?9.99:Math.max(0,Math.min(9.99,up/dn));
  const volA=sd*Math.sqrt(a.cls==='crypto'?365:252),dd=Y&&Y.dd!=null?Y.dd/1e3:maxDD(c,252);
- let rank=risk==='aggressive'?mu*3+S*.2:risk==='conservative'?mu/sh-volA*.8+dd*.5:mu/sh;
+ let rank=risk==='aggressive'?rawMu*3+S*.2:risk==='conservative'?rawMu/sh-volA*.8+dd*.5:rawMu/sh;
  let agree=0,tw=0;for(const k in contrib){tw+=Math.abs(contrib[k]);if(Math.sign(contrib[k])===Math.sign(S))agree+=Math.abs(contrib[k])}
- const conf=Math.round(clamp(30+45*(tw?agree/tw:0)+25*Math.min(1,n/(h*2+252))-(a.liveSeries||a.Y?0:5),5,95));
+ const conf=E.n>=12?Math.round(E.hit*100):50;
  const past=n>h?px/c[n-1-h]-1:NaN;
  const riskLvl=volA<.22?'Low':volA<.45?'Medium':volA<.8?'High':'Very high';
- return{a,h,px,S,f,contrib,mu,sh,er,pUp,p10:q(-1.2816),p50:q(0),p90:q(1.2816),target,stop,rr,volA,dd,rsi:R,score:Math.round(50+50*Math.tanh(rank*1.2)),rank,conf,past,riskLvl}}
-function rrClass(rr){return rr>=1.5?'rr-good':rr>=.9?'rr-mid':'rr-bad'}
+ return{a,h,px,S,f,contrib,mu,sh,edge:E,er,pUp,p10:q(-1.2816),p50:q(0),p90:q(1.2816),target,stop,rr,volA,dd,rsi:R,score:Math.round(50+50*Math.tanh(rank*1.2)),rank,conf,past,riskLvl}}
+function edgeOf(a,h){const g=a.cls==='etf'||a.cls==='stock'?'stocks':(a.fut||a.id==='HG')?'fut':a.cls;const key='e|'+g+'|'+h;if(TR_CACHE[key])return TR_CACHE[key];
+ let T=null,b=null;try{T=trackRecord(g,h);b=trackBase(g,h)}catch(err){}
+ if(!T||T.n<12||b==null)return TR_CACHE[key]={g,n:T?T.n:0,hit:null,base:b,edge:null,k:0,label:'Not enough history to test'};
+ const bar=Math.max(b,1-b),edge=T.hit-bar,k=edge>.02?Math.min(1,edge/.08):0;
+ return TR_CACHE[key]={g,n:T.n,hit:T.hit,base:b,bar,edge,k,label:edge>.06?'Proven edge':edge>.02?'Slight edge':'No proven edge'}}
+function rrClass(rr){return rr>=1.25?'rr-good':rr>=.95?'rr-mid':'rr-bad'}
 function rationale(F){const ks=Object.entries(F.contrib).sort((x,y)=>Math.abs(y[1])-Math.abs(x[1]));const pos=ks.filter(([,v])=>v>0).slice(0,3),neg=ks.filter(([,v])=>v<0).slice(0,2);
  const P={mom:'price momentum is strong relative to its volatility',trend:'price sits above its 50- and 200-day averages',rsi:'RSI shows it is oversold, which tends to snap back short term',macd:'MACD is turning up',drift:'the long-run log-price trend is rising',sent:'news tone is positive',social:'social chatter is bullish',insider:'insiders have been net buyers',analyst:'analysts lean Buy',smart:'notable investors have been adding'};
  const N={mom:'momentum is weak',trend:'it trades below key moving averages',rsi:'RSI is overbought',macd:'MACD is rolling over',drift:'the long-run trend is down',sent:'news tone is negative',social:'social chatter is bearish',insider:'insiders have been selling',analyst:'analysts are cautious',smart:'notable investors have been selling'};
- let t=pos.length?'Picked because '+pos.map(([k])=>P[k]).join(', ')+'.':'No strong bullish factors.';if(neg.length)t+=' Offsetting: '+neg.map(([k])=>N[k]).join(', ')+'.';
+ let t=pos.length?'In favor: '+pos.map(([k])=>P[k]).join(', ')+'.':'No strong bullish signals.';if(neg.length)t+=' Against: '+neg.map(([k])=>N[k]).join(', ')+'.';t+=F.edge&&F.edge.k>0?'':' These signals have not beaten a simple guess in past tests for this group, so the odds shown lean on the long-run average.';
  t+=` Risk is ${F.riskLvl.toLowerCase()} (annualized volatility ${(F.volA*100).toFixed(0)}%, worst 1-year drawdown ${(F.dd*100).toFixed(0)}%).`;return t}
 
 /* ---------- history: biggest moves with reasons ---------- */
@@ -445,11 +454,11 @@ function trackRecord(group,h){const key=group+'|'+h;if(TR_CACHE[key])return TR_C
 function trackBase(group,h){const k='b|'+group+'|'+h;if(TR_CACHE[k]!=null)return TR_CACHE[k];let u=0,m=0;for(const a of UNIVERSE){if(!a.Y||!(group==='all'||(group==='stocks'?(a.cls==='stock'||a.cls==='etf'):group==='fut'?(!!a.fut||a.id==='HG'):a.cls===group)))continue;const M=anchorsOf(a);const hb=h;for(const [o,lo] of M){const t=M.find(p=>p[0]>o&&Math.abs(p[0]-(o+hb))<=Math.max(0,hb*.15));if(!t)continue;if(coreSignal(M,t[0])==null)continue;m++;if(lo>t[1])u++}}return TR_CACHE[k]=m?u/m:null}
 function nowSignal(a){const M=anchorsOf(a);return M?coreSignal(M,0):null}
 /* ---------- refresh: roll the calendar forward and re-anchor every asset on new quotes ---------- */
-function bdaysBetween(d0,d1){let k=0;const t=new Date(d0+'T12:00:00');while(true){t.setDate(t.getDate()+1);const s=t.toISOString().slice(0,10);if(s>d1)break;const w=t.getDay();if(w&&w<6)k++}return k}
+function bdaysBetween(d0,d1){let k=0;const t=new Date(d0+'T12:00:00');while(true){t.setDate(t.getDate()+1);const s=t.toISOString().slice(0,10);if(s>d1)break;if(isTD(s))k++}return k}
 const REFRESH_HOOKS=[];
 function applyRefresh(newDate,quotes){ // quotes: {id:{px, prev?}}
  const k=newDate>LAST_CLOSE?bdaysBetween(LAST_CLOSE,newDate):0;
- if(k>0){const add=[];const t=new Date(LAST_CLOSE+'T12:00:00');while(add.length<k){t.setDate(t.getDate()+1);const w=t.getDay();if(w&&w<6)add.push(t.toISOString().slice(0,10))}
+ if(k>0){const add=[];const t=new Date(LAST_CLOSE+'T12:00:00');while(add.length<k){t.setDate(t.getDate()+1);const s=t.toISOString().slice(0,10);if(isTD(s))add.push(s)}
   DATES.splice(0,k);DATES.push(...add);for(const key in DIDX)delete DIDX[key];DATES.forEach((d,i)=>DIDX[d]=i);LAST_CLOSE=DATES[DATES.length-1]}
  let n=0;
  for(const a of UNIVERSE){const q=quotes[a.id];const Y=a.Y;
@@ -599,7 +608,7 @@ async function fhSearch(q,key){const r=await fh('search?q='+encodeURIComponent(q
 /* ---------- small pieces ---------- */
 function Pct({v,d}){return html`<span class=${v>=0?'up':'dn'}>${pct(v,d)}</span>`}
 function SrcTag({a}){const s=srcOf(a);return html`<span class=${'tag gl '+s.tag} data-g=${s.tag==='model'?'modeled':s.tag==='ref'?'refclose':s.tag==='real'?'realdata':'modeled'} tabindex="0" title=${s.t}>${s.tag==='live'?'Live':s.tag==='ref'?'Ref. close':s.tag==='real'?'Real data':'Modeled'}</span>`}
-function RR({rr}){return html`<span class=${'pill gl nou '+rrClass(rr)} data-g="rr" tabindex="0">1 : ${rr.toFixed(2)}</span>`}
+function RR({rr}){return html`<span class=${'pill gl nou '+rrClass(rr)} data-g="rr" tabindex="0">${rr.toFixed(2)} : 1</span>`}
 function FBar({k,v,label}){const w=Math.abs(v)*50;return html`<div class="fbar"><span>${Tm(label||FNAMES[k]||k,FKEY[k])}</span><div class="tr"><i style=${{left:v>=0?'50%':(50-w)+'%',width:w+'%',background:v>=0?'var(--up)':'var(--dn)'}}></i></div><span class=${v>=0?'up':'dn'} style=${{textAlign:'right'}}>${(v>=0?'+':'')+v.toFixed(2)}</span></div>`}
 function Modal({onClose,children}){useEffect(()=>{const f=e=>e.key==='Escape'&&onClose();addEventListener('keydown',f);return()=>removeEventListener('keydown',f)},[]);return html`<div class="modal" onClick=${e=>e.target===e.currentTarget&&onClose()}><div class="box" role="dialog" aria-modal="true">${children}</div></div>`}
 
@@ -680,7 +689,7 @@ function drawTree(svg,W,H,rows,go){const root=d3.hierarchy({children:rows}).sum(
 function drawScatter(svg,W,H,rows,go){const m={l:46,r:16,t:12,b:34};const x=d3.scaleLinear().domain([0,d3.max(rows,r=>r.volA)*1.1]).range([m.l,W-m.r]);const ys=d3.extent(rows,r=>r.er);const y=d3.scaleLinear().domain([Math.min(0,ys[0]),ys[1]]).nice().range([H-m.b,m.t]);
  svg.append('g').attr('class','axis').attr('transform',`translate(0,${H-m.b})`).call(d3.axisBottom(x).ticks(6).tickFormat(d3.format('.0%')));svg.append('g').attr('class','axis').attr('transform',`translate(${m.l},0)`).call(d3.axisLeft(y).ticks(6).tickFormat(d3.format('.0%')));
  svg.append('text').attr('x',W-m.r).attr('y',H-4).attr('text-anchor','end').text('Risk: annualized volatility →');svg.append('text').attr('x',m.l+4).attr('y',m.t+10).text('↑ Expected return');
- const g=svg.selectAll('g.p').data(rows).join('g').attr('class','ev').on('click',(e,r)=>go(r.a));g.append('circle').attr('cx',r=>x(r.volA)).attr('cy',r=>y(r.er)).attr('r',r=>4+r.conf/14).attr('fill',r=>r.rr>=1.5?'var(--up)':r.rr>=.9?'var(--warn)':'var(--dn)').attr('opacity',.7);g.append('text').attr('x',r=>x(r.volA)+8).attr('y',r=>y(r.er)+4).style('fill','var(--ink)').text(r=>r.a.sym)}
+ const g=svg.selectAll('g.p').data(rows).join('g').attr('class','ev').on('click',(e,r)=>go(r.a));g.append('circle').attr('cx',r=>x(r.volA)).attr('cy',r=>y(r.er)).attr('r',r=>5+Math.max(0,r.edge&&r.edge.k?r.edge.k*6:0)).attr('fill',r=>r.rr>=1.5?'var(--up)':r.rr>=.9?'var(--warn)':'var(--dn)').attr('opacity',.7);g.append('text').attr('x',r=>x(r.volA)+8).attr('y',r=>y(r.er)+4).style('fill','var(--ink)').text(r=>r.a.sym)}
 
 /* ---------- Why picked ---------- */
 function WhyModal({F,onClose,period}){const a=F.a;const sig=demoSignals(a);const src=srcOf(a);
@@ -693,13 +702,13 @@ function WhyModal({F,onClose,period}){const a=F.a;const sig=demoSignals(a);const
  return html`<${Modal} onClose=${onClose}>
   <div style=${{display:'flex',justifyContent:'space-between',gap:12,alignItems:'start'}}><div><h2>Why ${a.sym} made the list</h2><div class="mut">${a.name} · ${CLS_LABEL[a.cls]} · ${PLABEL[period]} horizon</div></div><button class="ic" onClick=${onClose} aria-label="Close">✕</button></div>
   <p style=${{fontSize:16}}>${autoT(rationale(F))}</p>
-  <div class="kv"><div><span>${Tm("MarketLens score","score")}</span><b>${F.score}/100</b></div><div><span>${Tm("Expected return","er")}</span><b class=${F.er>=0?'up':'dn'}>${pct(F.er)}</b></div><div><span>${Tm("Probability up","pup")}</span><b>${(F.pUp*100).toFixed(0)}%</b></div><div><span>${Tm("Reward : risk","rr")}</span><b>1 : ${F.rr.toFixed(2)}</b></div><div><span>${Tm("Target (p80)","target")}</span><b>${fmtPx(F.target)}</b></div><div><span>${Tm("Stop","stop")}</span><b>${fmtPx(F.stop)}</b></div><div><span>${Tm("Confidence","conf")}</span><b>${F.conf}%</b></div></div>
+  <div class="kv"><div><span>${Tm("MarketLens score","score")}</span><b>${F.score}/100</b></div><div><span>${Tm("Median change","er")}</span><b class=${F.er>=0?'up':'dn'}>${pct(F.er)}</b></div><div><span>${Tm("Probability up","pup")}</span><b>${(F.pUp*100).toFixed(0)}%</b></div><div><span>${Tm("Reward : risk","rr")}</span><b>${F.rr.toFixed(2)} : 1</b></div><div><span>${Tm("Target (p80)","target")}</span><b>${fmtPx(F.target)}</b></div><div><span>${Tm("Stop","stop")}</span><b>${fmtPx(F.stop)}</b></div><div><span>${Tm("Track record","conf")}</span><b class=${F.edge.k>0?'up':''} title=${F.edge.hit!=null?'Direction right '+Math.round(F.edge.hit*100)+'% of '+F.edge.n+' past tests vs '+Math.round(F.edge.bar*100)+'% for always guessing the usual direction':''}>${F.edge.label}</b></div></div>
   <h3 style=${{marginTop:18}}>Factor contributions</h3>
   ${Object.entries(F.contrib).sort((x,y)=>Math.abs(y[1])-Math.abs(x[1])).map(([k,v])=>html`<${FBar} key=${k} k=${k} v=${v*4}/>`)}
   <p class="note">Bars show each factor's weighted pull on the composite score (scaled). Weights shift with the horizon: short horizons lean on RSI, MACD and sentiment; long horizons lean on trend, regression drift, analysts, insiders and notable investors.</p>
   <h3 style=${{marginTop:14}}>Where the data came from</h3>
   <div class="scroll"><table><thead><tr><th>Input</th><th>Source</th><th>Type</th></tr></thead><tbody>${rows.map(r=>html`<tr><td>${r[0]}</td><td style=${{whiteSpace:'normal',textAlign:'left'}}>${r[3]?html`<a href=${r[3].u} target="_blank" rel="noopener">${r[1]}</a>`:r[1]}</td><td><span class=${'tag '+(r[2]==='live'||r[2]==='real'?'live':r[2]==='ref'?'ref':'model')}>${r[2]==='real'?'Real':r[2]==='live'?'Live':r[2]==='ref'?'Ref':'Modeled'}</span></td></tr>`)}</tbody></table></div>
-  <details style=${{marginTop:12}}><summary>How the forecast is built</summary><p class="note">Ensemble of standard analyst signals: momentum (return ÷ volatility over the horizon), trend (price vs 50/200-day SMAs), RSI(14), MACD(12,26,9), log-price regression slope, plus sentiment, insider, analyst and notable-investor scores. The composite shifts the expected drift of a geometric Brownian motion whose volatility comes from recent realized returns; p10/p50/p90 are quantiles of that distribution. Reward:risk = (p80 target − price) ÷ (price − stop), where the stop is about one horizon-sigma below the price. Ranking uses your risk profile (Settings).</p></details>
+  <details style=${{marginTop:12}}><summary>How the forecast is built</summary><p class="note">Ensemble of standard analyst signals: momentum (return ÷ volatility over the horizon), trend (price vs 50/200-day SMAs), RSI(14), MACD(12,26,9), log-price regression slope, plus real headline tone, insider and analyst data when loaded, and notable-investor and COT positioning. Signals only move the forecast as far as they have earned it: the trend-and-momentum core is tested walk-forward on real closes, and where it has not beaten always guessing the usual direction, the odds fall back to the long-run average drift. Short-term signals stop adding drift beyond 3 months. Volatility comes from recent realized returns (calendar days for crypto); p10/p50/p90 are quantiles of a log-normal distribution. Target = 80th percentile, stop = 20th percentile, reward:risk = the compounded move up to the target ÷ the move down to the stop. Ranking uses the raw signal and your risk profile (Settings).</p></details>
   <p class="note">Research and education only. Not financial advice. Forecasts are statistical estimates, often wrong, and modeled inputs are not real market data.</p>
  </${Modal}>`}
 
@@ -720,7 +729,7 @@ function Asset({a,set,upd,favs,toggleFav,trade,live,bump,toast}){
  const evs=moves.map((m,i)=>({...m,n:i+1,label:'Why it moved '+m.from+' to '+m.d+' ('+pct(m.r)+')'}));
  const sig=demoSignals(a);const tbl=PERIODS.map(([k,hh])=>[k,forecast(a,hh,set.risk)]);
  const askAI=async()=>{setAi({t:'Thinking…'});try{const s=await window.claude?.use?.('sample');if(!s){setAi({t:'The AI analyst is only available inside the hosted MarketLens page on claude.ai.'});return}
-  const facts=`Asset: ${a.name} (${a.sym}), class ${CLS_LABEL[a.cls]}, sector ${a.sector}. Price ${fmtPx(px)} (${srcOf(a).t}). Model forecasts: `+tbl.map(([k,f])=>`${k}: ${pct(f.er)} (p10 ${fmtPx(f.p10)}, p90 ${fmtPx(f.p90)}, P(up) ${(f.pUp*100).toFixed(0)}%, R:R ${f.rr.toFixed(2)})`).join('; ')+`. RSI ${F.rsi.toFixed(0)}, annual vol ${(F.volA*100).toFixed(0)}%, 1y max drawdown ${(F.dd*100).toFixed(0)}%. Notable investor notes: ${sig.smartNotes.map(n=>n[1]).join('; ')||'none'}. Recent macro (Dec 2026): Fed hiked 0.25% on Dec 9 and signaled more; broad selloff Dec 10; WTI ~$77; gold ~$3,730; bitcoin ~$47.5k; VIX ~23.`;
+  const facts=`Asset: ${a.name} (${a.sym}), class ${CLS_LABEL[a.cls]}, sector ${a.sector}. Price ${fmtPx(px)} (${srcOf(a).t}). Model forecasts: `+tbl.map(([k,f])=>`${k}: ${pct(f.er)} (p10 ${fmtPx(f.p10)}, p90 ${fmtPx(f.p90)}, P(up) ${(f.pUp*100).toFixed(0)}%, R:R ${f.rr.toFixed(2)})`).join('; ')+`. RSI ${F.rsi.toFixed(0)}, annual vol ${(F.volA*100).toFixed(0)}%, 1y max drawdown ${(F.dd*100).toFixed(0)}%. Notable investor notes: ${sig.smartNotes.map(n=>n[1]).join('; ')||'none'}. Model track record (backtest of its direction calls on this asset class): ${F.edge?F.edge.label+(F.edge.hit!=null?' ('+Math.round(F.edge.hit*100)+'% right vs '+Math.round(F.edge.bar*100)+'% for always guessing the usual direction, '+F.edge.n+' tests)':''):'not tested'}. Do not state current macro events, prices or dates that are not in these facts.`;
   const r=await s(`You are a sell-side equity/crypto analyst writing for a retail investor. Using ONLY general knowledge plus these app facts, write a concise brief (max 220 words) with: 1) what the company/asset is and its key drivers, 2) bull case, 3) bear case, 4) upcoming catalysts to watch, 5) how you read the model forecast. Say clearly where your knowledge may be out of date. Plain text, short labeled paragraphs, no markdown symbols. End with: Not financial advice.\n\nFacts: ${facts}`,{modelTier:'default',onText:({text})=>setAi({t:text})});setAi({t:r.text})}catch(e){setAi({t:e.code==='not_granted'?'Permission to ask Claude was not granted.':'The AI analyst could not answer right now ('+(e.message||e.code)+').'})}};
  const openEv=async e=>{openMove(a,e);setEvSel(e);setEvNews(null);if(set.fhKey&&a.cls==='stock'){try{const n=await fh(`company-news?symbol=${encodeURIComponent(a.sym)}&from=${e.from}&to=${e.d}`,set.fhKey);setEvNews(n.slice(0,8))}catch(err){setEvNews([])}}};
  return html`<div class="wrap" style=${{paddingTop:26}}>
@@ -747,7 +756,7 @@ function Asset({a,set,upd,favs,toggleFav,trade,live,bump,toast}){
     ${!set.fhKey&&a.cls==='stock'&&html`<div class="note">Add a free Finnhub key in Settings to pull the real headlines from that week.</div>`}</div>`}
    <div class="scroll"><table><thead><tr><th>#</th><th>Period</th><th>Move</th><th style=${{textAlign:'left'}}>Explanation</th></tr></thead><tbody>${evs.map(e=>html`<tr class="rowlink" onClick=${()=>openEv(e)}><td>${e.n}</td><td>${e.from} → ${e.d}</td><td><${Pct} v=${e.r}/></td><td style=${{whiteSpace:'normal',textAlign:'left'}}>${e.ev?html`<b>${autoT(e.ev.t)}.</b> ${autoT(e.ev.w)}`:autoT(e.why)} <span class=${'tag '+(e.real?'live':'model')}>${e.real?'Real event':'Pattern'}</span></td></tr>`)}</tbody></table></div></div>`}
   <div class="grid g2" style=${{marginTop:14}}>
-   <div class="card"><h3>Forecast, tomorrow to 5 years</h3><div class="scroll"><table><thead><tr><th>${Tm('Horizon','horizon')}</th><th>${Tm('Median','median')}</th><th>${Tm('Expected','er')}</th><th>${Tm('p10 to p90','pct')}</th><th>${Tm('P(up)','pup')}</th><th>${Tm('R:R','rr')}</th></tr></thead><tbody>${tbl.map(([k,f])=>html`<tr class="rowlink" onClick=${()=>pickH(k)}><td>${PLABEL[k]}</td><td>${fmtPx(f.p50)}</td><td><${Pct} v=${f.er}/></td><td>${fmtPx(f.p10)} to ${fmtPx(f.p90)}</td><td>${(f.pUp*100).toFixed(0)}%</td><td><${RR} rr=${f.rr}/></td></tr>`)}</tbody></table></div>
+   <div class="card"><h3>Forecast, tomorrow to 5 years</h3><div class="scroll"><table><thead><tr><th>${Tm('Horizon','horizon')}</th><th>${Tm('Median','median')}</th><th>${Tm('Median change','er')}</th><th>${Tm('p10 to p90','pct')}</th><th>${Tm('P(up)','pup')}</th><th>${Tm('R:R','rr')}</th></tr></thead><tbody>${tbl.map(([k,f])=>html`<tr class="rowlink" onClick=${()=>pickH(k)}><td>${PLABEL[k]}</td><td>${fmtPx(f.p50)}</td><td><${Pct} v=${f.er}/></td><td>${fmtPx(f.p10)} to ${fmtPx(f.p90)}</td><td>${(f.pUp*100).toFixed(0)}%</td><td><${RR} rr=${f.rr}/></td></tr>`)}</tbody></table></div>
     <${TrackRec} a=${a} h=${hz} period=${fh_}/><p class="note">${Tm('Score','score')} ${F.score}/100 for ${PLABEL[fh_]}, ${Tm('confidence','conf')} ${F.conf}%. ${autoT(rationale(F))}</p></div>
    <div class="card"><h3>Signal breakdown (${PLABEL[fh_]})</h3>${Object.entries(F.f).filter(([,v])=>v!=null&&!isNaN(v)).map(([k,v])=>html`<${FBar} key=${k} k=${k} v=${v}/>`)}
     <div class="kv" style=${{marginTop:12}}><div><span>${Tm('RSI(14)','rsi')}</span><b>${F.rsi.toFixed(0)}</b></div><div><span>${Tm('Volatility (ann.)','vol')}</span><b>${(F.volA*100).toFixed(0)}%</b></div><div><span>${Tm('Max drawdown 1Y','dd')}</span><b class="dn">${pct(F.dd,0)}</b></div><div><span>${Tm('Risk level','risklvl')}</span><b>${F.riskLvl}</b></div>${a.ipoPx?html`<div><span>vs IPO price $${a.ipoPx}</span><b class=${px>=a.ipoPx?'up':'dn'}>${pct(px/a.ipoPx-1)}</b></div>`:''}${a.live?.ch1y!=null?html`<div><span>1Y change (live)</span><b class=${a.live.ch1y>=0?'up':'dn'}>${pct(a.live.ch1y,0)}</b></div>`:''}</div></div>
@@ -760,7 +769,7 @@ function Asset({a,set,upd,favs,toggleFav,trade,live,bump,toast}){
    <div class="card"><h3>${Tm('Insiders','insider')} & ${Tm('notable investors','smart')}</h3>
     ${sig.smartNotes.length?sig.smartNotes.map(n=>{const inv=INVESTORS.find(i=>i.k===n[0]);return html`<div style=${{marginBottom:8}}><b>${inv.n}</b><div>${n[1]}</div><div class="note">${autoT(inv.as)} · <a href=${inv.src.u} target="_blank" rel="noopener">source</a></div></div>`}):html`<p class="mut">No tracked notable-investor position (Berkshire, Gates Foundation, Musk, Burry).</p>`}
     ${sig.insider!=null&&html`<${FBar} k="insider" v=${sig.insider}/>`}
-    ${ld.ins&&ld.ins.length?html`<div class="scroll"><table><thead><tr><th>Insider</th><th>Date</th><th>Shares</th><th>Price</th><th>Type</th></tr></thead><tbody>${ld.ins.slice(0,10).map(x=>html`<tr><td>${x.n}</td><td>${x.d}</td><td class=${x.ch>=0?'up':'dn'}>${x.ch.toLocaleString()}</td><td>${x.px?fmtPx(x.px):'—'}</td><td>${{P:'Buy',S:'Sell',M:'Option exercise',A:'Award',F:'Tax withholding',G:'Gift'}[x.code]||x.code}</td></tr>`)}</tbody></table></div>`:a.cls==='stock'?html`<p class="note">Insider score is modeled. Real Form 4 filings: <a href=${'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK='+encodeURIComponent(a.sym)+'&type=4&dateb=&owner=include&count=40'} target="_blank" rel="noopener">SEC EDGAR</a> · <a href=${'https://www.secform4.com/insider-trading/'+encodeURIComponent(a.sym)+'.htm'} target="_blank" rel="noopener">secform4.com</a>. Add a Finnhub key in Settings to load them here.</p>`:''}
+    ${ld.ins&&ld.ins.length?html`<div class="scroll"><table><thead><tr><th>Insider</th><th>Date</th><th>Shares</th><th>Price</th><th>Type</th></tr></thead><tbody>${ld.ins.slice(0,10).map(x=>html`<tr><td>${x.n}</td><td>${x.d}</td><td class=${x.ch>=0?'up':'dn'}>${x.ch.toLocaleString()}</td><td>${x.px?fmtPx(x.px):'—'}</td><td>${{P:'Buy',S:'Sell',M:'Option exercise',A:'Award',F:'Tax withholding',G:'Gift'}[x.code]||x.code}</td></tr>`)}</tbody></table></div>`:a.cls==='stock'?html`<p class="note">No insider data loaded, so insiders are left out of the forecast. Real Form 4 filings: <a href=${'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK='+encodeURIComponent(a.sym)+'&type=4&dateb=&owner=include&count=40'} target="_blank" rel="noopener">SEC EDGAR</a> · <a href=${'https://www.secform4.com/insider-trading/'+encodeURIComponent(a.sym)+'.htm'} target="_blank" rel="noopener">secform4.com</a>. Add a Finnhub key in Settings to load them here.</p>`:''}
     ${ld.rec&&html`<p><b>Analysts (${ld.rec.period}):</b> ${ld.rec.strongBuy} strong buy, ${ld.rec.buy} buy, ${ld.rec.hold} hold, ${ld.rec.sell} sell, ${ld.rec.strongSell} strong sell</p>`}</div>
   </div>
   <${WhoOwns} a=${a} go=${a2=>location.hash='asset-'+a2.slug}/>
@@ -810,12 +819,12 @@ function TradeModal({a,side,pf,setPf,onClose,toast}){const L=ledger(pf);const [d
  const go=()=>{if(err||!t)return;const t2={...t,ts:Date.now()};if(checkTrade(pf,t2))return;setPf(addTrade(pf,t2));toast(`${side==='buy'?'Bought':'Sold'} ${fmtQty(t2.qty)} ${a.sym} at ${fmtPx(px)} for ${money(t2.amt)}`);onClose()};
  const setAmt=v=>setAmtS(numStr(v));
  const F=forecast(a,21);
- return html`<${Modal} onClose=${onClose}><h2>${side==='buy'?'Buy':'Sell'} ${a.sym} with play money</h2><p class="mut">${a.name} · price ${fmtPx(px)} ${live?'(latest)':'(close on '+date+')'} · ${live?'cash':'cash usable on '+date} ${money(cashAvail)} · you ${live?'hold':'held'} ${fmtQty(held)}</p>
+ return html`<${Modal} onClose=${onClose}><h2>${side==='buy'?'Buy':'Sell'} ${a.sym} with play money</h2><p class="mut">${a.name} · price ${fmtPx(px)} ${live?(a.live&&a.live.px===px?'(live quote '+new Date(a.live.t).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+')':'(close on '+((a.Y&&a.Y.d)||LAST_CLOSE)+')'):'(close on '+date+')'}${live&&a.stale?html` <b class="dn">· not refreshed, price may be out of date</b>`:''} · ${live?'cash':'cash usable on '+date} ${money(cashAvail)} · you ${live?'hold':'held'} ${fmtQty(held)}</p>
   <div class="ctl"><label>Amount in<select value=${mode} onChange=${e=>{const m2=e.target.value;if(m2!==mode){if(amt>0)setAmt(m2==='qty'?+(amt/px).toFixed(8):C2(amt*px));setMode(m2)}}}><option value="usd">Dollars</option><option value="qty">Units</option></select></label><label>${mode==='usd'?'Dollars':'Units'}<input type="text" inputmode="decimal" autocomplete="off" value=${amtS} onInput=${e=>setAmtS(e.target.value)}/></label>
    <label>${Tm('Trade date (backtest)','backtest')}<input type="date" min=${DATES[a._start||0]} max=${LAST_CLOSE} value=${date||LAST_CLOSE} onInput=${e=>{const v=e.target.value;setDate(!v||v>=LAST_CLOSE?null:v)}}/></label></div>
   <div class="mood-back" style=${{marginTop:4}}><span class="note" style=${{alignSelf:'center'}}>Trade as of:</span>${[['Latest',0],['1W ago',5],['1M ago',21],['3M ago',63],['6M ago',126],['1Y ago',252]].map(([l,k])=>{const d=DATES[NDAYS-1-k]||LAST_CLOSE;return html`<button class=${(k?date===d:live)?'on':''} onClick=${()=>setDate(k&&d<LAST_CLOSE?d:null)}>${l}</button>`})}${side==='sell'&&held>0&&html`<button onClick=${()=>{setMode('qty');setAmt(held)}}>Sell all</button>`}${side==='buy'&&cashAvail>0&&html`<button onClick=${()=>{setMode('usd');setAmt(cashAvail)}}>All cash</button>`}</div>
   <p>${qty>0?html`${fmtQty(qty)} units = <b>${money(cost)}</b>${side==='buy'?html` <span class="mut">· cash after: ${money(C2(L.cash-cost))}</span>`:''}`:''}</p>
-  <p class="note">1-month model view: ${pct(F.er)} expected, reward:risk 1 : ${F.rr.toFixed(2)}, suggested stop ${fmtPx(F.stop)}, target ${fmtPx(F.target)}.</p>
+  <p class="note">1-month model view: median ${pct(F.er)}, ${(F.pUp*100).toFixed(0)}% chance of a gain, reward:risk ${F.rr.toFixed(2)} : 1 (stop ${fmtPx(F.stop)}, target ${fmtPx(F.target)}). Track record: ${F.edge.label.toLowerCase()}.</p>
   ${err&&html`<p class="dn">${err}</p>`}
   <div style=${{display:'flex',gap:8}}><button class="btn pri" disabled=${!!err} onClick=${go}>Confirm ${side}</button><button class="btn" onClick=${onClose}>Cancel</button></div>
   <p class="note">Backdating lets you test "what if I had bought then" using the chart's price history. No real money or orders are involved.</p></${Modal}>`}
@@ -852,7 +861,7 @@ function Settings({set,upd,onClose,liveState,runLive}){return html`<${Modal} onC
   <div><h3>Appearance</h3><div class="ctl" style=${{marginTop:8}}><label>Theme<select value=${set.skin} onChange=${e=>upd({skin:e.target.value})}><option value="aurora">Aurora (dark glass)</option><option value="daylight">Daylight (light glass)</option><option value="nebula">Nebula (violet night)</option><option value="terminal">Terminal green</option><option value="auto">Match my system</option></select></label>
    <label>Default chart<select value=${set.chart} onChange=${e=>upd({chart:e.target.value})}><option value="candle">Candlestick</option><option value="ohlc">OHLC bars</option><option value="heikin">Heikin-Ashi</option><option value="line">Line</option><option value="area">Mountain</option><option value="baseline">Baseline</option></select></label></div>
    <h3 style=${{marginTop:16}}>Picks</h3><div class="ctl" style=${{marginTop:8}}><label>${Tm('Risk profile','riskprof')}<select value=${set.risk} onChange=${e=>upd({risk:e.target.value})}><option value="conservative">Conservative (penalize volatility & drawdowns)</option><option value="balanced">Balanced (return per unit of risk)</option><option value="aggressive">Aggressive (highest expected return)</option></select></label></div></div>
-  <div><h3>Live data</h3><p class="note">The hosted page on claude.ai can't reach outside websites, so it runs on reference closes plus modeled history. Open the MarketLens HTML file directly in your browser to switch on live feeds. Status: <b>${liveState}</b></p>
+  <div><h3>Live data</h3><p class="note">Prices start from a baked-in Yahoo snapshot (real closes; the days between them are filled in smoothly). When you're signed in to claude.ai with the Twelve Data connector, the page pulls current quotes, news and earnings dates on open and when you press ⟳. Futures aren't covered by the free Twelve Data plan, so they stay on the snapshot. Status: <b>${liveState}</b></p>
    <label style=${{display:'flex',gap:8,alignItems:'center',margin:'8px 0'}}><input type="checkbox" checked=${set.liveCrypto} onChange=${e=>upd({liveCrypto:e.target.checked})}/> Live crypto from CoinGecko (no key needed)</label>
    <label class="ctl" style=${{display:'grid',gap:3}}>Finnhub API key (free at finnhub.io): quotes, news, insiders, analysts, IPO calendar<input type="password" autocomplete="off" value=${set.fhKey} onChange=${e=>upd({fhKey:e.target.value.trim()})}/></label>
    <label class="ctl" style=${{display:'grid',gap:3,marginTop:8}}>Alpha Vantage API key (free at alphavantage.co): daily stock history<input type="password" autocomplete="off" value=${set.avKey} onChange=${e=>upd({avKey:e.target.value.trim()})}/></label>
@@ -864,13 +873,13 @@ function Settings({set,upd,onClose,liveState,runLive}){return html`<${Modal} onC
 
 /* ---------- Glossary: every term gets a plain-English popup ---------- */
 const GLOSS={
- score:['MarketLens score','A 0 to 100 rating that blends all the signals below, weighted for the chosen horizon. Above 65 is strong, below 45 is weak.'],
- rr:['Reward : risk (R:R)','How much you could gain for each $1 you risk. MarketLens divides the upside to the target by the downside to the stop. 1 : 2 means $2 of potential gain per $1 of risk; 1 : 1.5 or better is shown green.'],
- target:['Target','The price the forecast reaches in a good-but-realistic case (the 80th percentile): only about 1 in 5 outcomes do better.'],
- stop:['Stop (stop-loss)','A price where you would sell to cap your loss. MarketLens sets it about one typical move (one volatility unit) below today\'s price for the horizon.'],
- er:['Expected return','The forecast\'s average gain or loss over the chosen horizon, before fees and taxes.'],
- pup:['Chance of gain (P(up))','The model\'s probability that the price ends the horizon higher than today.'],
- conf:['Confidence','How much the signals agree with each other and how much price history backs them. Higher means the signals point the same way.'],
+ score:['MarketLens score','A 0 to 100 ranking that blends the price signals (momentum, trend, RSI, MACD, drift), real headline tone and notable-investor positioning, weighted for the chosen horizon. It orders assets; it is not a probability. Check the track record before relying on it.'],
+ rr:['Reward : risk (R:R)','Potential gain for each $1 of potential loss. MarketLens divides the move up to the target by the move down to the stop (measured as compounded percentage moves). 2.00 : 1 means about $2 of potential gain per $1 at risk; 1.00 : 1 is even. The target and stop are matching percentiles, so R:R is above 1 only when the forecast leans upward. Capped at 9.99.'],
+ target:['Target','The 80th-percentile forecast price: about 1 in 5 outcomes end higher.'],
+ stop:['Stop (stop-loss)','The 20th-percentile forecast price: about 1 in 5 outcomes end lower. Selling there caps the loss in the worst fifth of outcomes.'],
+ er:['Median change','The middle forecast outcome over the horizon: half of the model\'s scenarios end above it and half below, before fees and taxes. It is not a promise; the p10 to p90 range shows how wide outcomes can be.'],
+ pup:['Chance of gain (P(up))','The model\'s probability that the price ends the horizon higher than today, calibrated to its track record. Near 50% means a coin flip.'],
+ conf:['Track record','How MarketLens\'s trend-and-momentum signal has actually done: tested on real past closes using only data known at the time. "Proven edge" means it called direction more often than always guessing the usual direction; "No proven edge" means it did not, so the forecast leans on the long-run average.'],
  risklvl:['Risk level','Based on annualized volatility: Low under 22%, Medium to 45%, High to 80%, Very high above that.'],
  pct:['Percentiles (p10, p50, p90)','Points in the range of forecast outcomes. p10: only 10% of outcomes are lower. p50 (median): the middle outcome. p90: only 10% are higher.'],
  median:['Median','The middle forecast outcome: half of outcomes land above it and half below.'],
@@ -891,7 +900,7 @@ const GLOSS={
  vol:['Volatility (annualized)','How much the price typically swings in a year, as a percent. 20% is calm for a stock; crypto is often 50 to 80%.'],
  dd:['Max drawdown','The biggest fall from a peak to a later low over the period. It shows how painful the worst stretch was.'],
  sent:['News sentiment','Whether recent headlines about the asset are mostly positive or negative.'],
- social:['Social buzz','The tone of chatter on social platforms and community votes. Bullish = optimistic, bearish = pessimistic.'],
+ social:['Social buzz (estimate)','MarketLens has no social-media feed, so this is an estimate that tracks the last month of price action (crowds tend to cheer rallies and sour on drops). It is shown for context and is not used in the forecast. Use the StockTwits, Reddit and X links to see the real chatter.'],
  insider:['Insider activity','Buying and selling by a company\'s own executives and directors, reported on SEC Form 4. Insider buying is usually a stronger signal than selling.'],
  form4:['Form 4','The SEC filing insiders must submit within two business days of buying or selling their company\'s stock.'],
  analyst:['Analyst consensus','The balance of Buy, Hold and Sell ratings from Wall Street research analysts.'],
@@ -1018,7 +1027,7 @@ function NewsAlert({a,compact}){const al=newsAlert(a);if(!al)return null;const l
 /* move hotspot: the news behind a sharp chart move */
 const openMove=(a,mv)=>dispatchEvent(new CustomEvent('ml-move',{detail:{a,mv}}));
 const mdY=d=>{const [y,m,dd]=d.split('-');return m+'/'+dd+'/'+y};
-function MoveModal({a,mv,onClose}){const from=daysBefore(mv.from,2),to=daysBefore(mv.d,-3);const inWin=d=>d&&d>=from&&d<=to;
+function MoveModal({a,mv,onClose}){const from=daysBefore(mv.from,2),to=mv.d;const inWin=d=>d&&d>=from&&d<=to;
  const yn=(a.ynews||[]).filter(n=>inWin(n.d));const mk=HEADLINES.filter(n=>inWin(n.d));const evs=EVENTS.filter(e=>inWin(e.d));
  const q=encodeURIComponent((a.cls==='crypto'?a.name:a.name+' stock'));const gn='https://www.google.com/search?tbm=nws&q='+q+'&tbs='+encodeURIComponent('cdr:1,cd_min:'+mdY(from)+',cd_max:'+mdY(to));
  const yf=a.cls==='crypto'?'https://www.coingecko.com/en/coins/'+(a.cg||a.name.toLowerCase()):'https://finance.yahoo.com/quote/'+encodeURIComponent((a.ysym||a.sym).replace('.','-'))+'/news/';
@@ -1046,7 +1055,7 @@ const HEADLINES=[
 ];
 
 /* short brief of a chart move for the hover card */
-function moveBrief(a,mv){const from=daysBefore(mv.from,2),to=daysBefore(mv.d,-3);const inWin=d=>d&&d>=from&&d<=to;
+function moveBrief(a,mv){const from=daysBefore(mv.from,2),to=mv.d;const inWin=d=>d&&d>=from&&d<=to;
  const yn=(a.ynews||[]).filter(n=>inWin(n.d)).map(n=>({t:n.t,s:n.s,k:'asset'}));const mk=HEADLINES.filter(n=>inWin(n.d)).map(n=>({t:n.t,s:'whole market',k:'market',tone:n.tone}));const ev=EVENTS.filter(e=>inWin(e.d)&&!HEADLINES.some(n=>n.d===e.d)).map(e=>({t:e.t,s:e.d,k:'event'}));
  const why=mv.ev?mv.ev.t+'. '+mv.ev.w:(/unconfirmed/i.test(mv.why)?mv.why:mv.why+' (unconfirmed)').replace('No dated event is stored for this window. ','').replace('Use the news search below to find the cause.','Click to search the news from these dates.');return{why:why.length>220?why.slice(0,217)+'…':why,heads:[...yn,...ev,...mk]}}
 
@@ -1181,10 +1190,10 @@ const COT_SRC={t:'CFTC Commitments of Traders (Dec 8 2026 report)',u:'https://pu
 
 const PERF_P=[['1M',21],['3M',63],['YTD',null],['1Y',252],['3Y',756]];
 function retOf(a,p){ // real return of a universe asset over period p
- if(!a)return null;const c=closesOf(a);const n=c.length;if(p==='YTD'){const i0=nearIdx('2025-12-31')-(a._start||0);if(i0<0||i0>=n)return null;return c[n-1]/c[i0]-1}
+ if(!a)return null;const c=closesOf(a);const n=c.length;if(p==='YTD'){const i0=nearIdx(ytdBase())-(a._start||0);if(i0<0||i0>=n)return null;return c[n-1]/c[i0]-1}
  const k=PERF_P.find(x=>x[0]===p)[1];return n>k?c[n-1]/c[n-1-k]-1:null}
 function assetRet(sym,p){if(FUND_BY[sym])return FUND_BY[sym].r[p];return retOf(BY_ID[sym],p)}
-function cloneRet(h,p){let s=0,w=0;for(const [sym,wt] of h){const r=assetRet(sym,p);if(r==null||isNaN(r))continue;s+=wt*r;w+=Math.abs(wt)}return w?s/w:null}
+function cloneRet(h,p){let s=0,w=0;for(const [sym,wt] of h){const r=assetRet(sym,p);if(r==null||isNaN(r))continue;s+=wt>=0?wt*r:Math.abs(wt)*Math.max(-1,-r);w+=Math.abs(wt)}return w?s/w:null}
 function coverage(h){let t=0,c=0;for(const [sym,wt] of h){t+=Math.abs(wt);if(FUND_BY[sym]||BY_ID[sym])c+=Math.abs(wt)}return t?c/t:0}
 
 // Holdings: approximate top positions from public filings (13F, Form 4, annual letters, congressional disclosures).
@@ -1269,7 +1278,7 @@ function BigInvestors({go}){
  return html`<div class="wrap" style=${{paddingTop:26}}>
   <div class="eyebrow">Big investors & institutions</div>
   <h2 style=${{fontSize:32,marginTop:4}}>Who is winning, and what they own</h2>
-  <p class="mut" style=${{maxWidth:820}}>Ranks famous investors, institutions, funds, commodity players and crypto players by real performance over the period you pick. For people and firms, performance is a ${Tm('holdings clone','clone')}: their disclosed top holdings, weighted, priced with real Yahoo Finance closes. For funds and ETFs it is the fund's own real return. The S&P 500 (SPY) did <b class=${spy>=0?'up':'dn'}>${pct(spy)}</b> over the same period.</p>
+  <p class="mut" style=${{maxWidth:820}}>Ranks famous investors, institutions, funds, commodity players and crypto players by real performance over the period you pick. For people and firms, performance is a ${Tm('holdings clone','clone')}: their disclosed top holdings, weighted, priced with real Yahoo Finance closes. For funds and ETFs it is the fund's own real return. A clone backtests what they hold now, not their actual trades over the period, so it can differ from their real results. Short or put positions are counted as losing at most 100%. The S&P 500 (SPY) did <b class=${spy>=0?'up':'dn'}>${pct(spy)}</b> over the same period.</p>
   <div class="ctl" style=${{marginTop:12,display:'flex',gap:10,flexWrap:'wrap',alignItems:'end'}}>
    <div class="seg" role="tablist">${INV_TABS.map(([k,l])=>html`<button role="tab" aria-selected=${tab===k} class=${tab===k?'on':''} onClick=${()=>setTab(k)}>${l}</button>`)}</div>
    <label>Show<select value=${topN} onChange=${e=>setTopN(+e.target.value)}>${[5,10,15,20,25].map(n=>html`<option value=${n}>Top ${n}</option>`)}</select></label>
@@ -1329,7 +1338,7 @@ function pfCurve(pf){if(!pf.trades.length)return[];const TR=ledgerOrder(pf.trade
  return out}
 function pfStats(pf){const {P,cash}=positions(pf);let val=0;for(const id in P){const a=BY_ID[id];if(P[id].qty>1e-9&&a)val+=P[id].qty*curPxNow(a)}const eq=cash+val;
  const curve=pfCurve(pf);const n=curve.length;const back=k=>n>k?curve[n-1-k].v:pf.start;
- const ytd=(()=>{const i=curve.findIndex(x=>x.d>'2025-12-31');return i>0?curve[i-1].v:pf.start})();
+ const ytd=(()=>{const i=curve.findIndex(x=>x.d>ytdBase());return i>0?curve[i-1].v:pf.start})();
  const per=[['1D',eq/back(1)-1],['1W',eq/back(5)-1],['1M',eq/back(21)-1],['3M',eq/back(63)-1],['YTD',eq/ytd-1],['Since start',eq/pf.start-1]];
  const bench=n?curve[n-1].b:pf.start;
  return{eq,cash,val,ret:eq/pf.start-1,vsSpy:n?(eq/pf.start-1)-(bench/pf.start-1):0,curve,per,P,trades:pf.trades.length,first:pf.trades[0]?.date}}
@@ -1454,18 +1463,19 @@ function mktRet(from,to){const s=BY_ID.SPY;if(!s||!from)return null;const p0=pri
 function grpOf(a){return a.cls==='etf'||a.cls==='stock'?'stocks':(a.fut||a.id==='HG')?'fut':a.cls}
 function holdView(L){const a=L.a;const F=forecast(a,21);const T=trackRecord(grpOf(a),21);const base=trackBase(grpOf(a),21);const edge=T&&T.n>=12&&base!=null?T.hit-Math.max(base,1-base):null;
  const sa=sentAlert(a),en=earnNext(a),why=[];let v='Hold',tone='good';
- const pu=F.pUp,rr=F.rr;
- why.push(`The model gives ${a.sym} a ${(pu*100).toFixed(0)}% chance of being higher in a month, with a median outlook of ${pct(F.er)} and a reward-to-risk of 1 : ${rr.toFixed(2)}.`);
- if(pu<=.45&&rr<.9){v='Consider selling';tone='bad';why.push('Both the odds and the reward-to-risk lean against holding.')}
- else if(L.r<=-.2&&pu<.5){v='Consider selling';tone='bad';why.push(`It is down ${pct(-L.r).replace('+','')} from your cost and the outlook is not positive. Many traders cut a loser at −15% to −20% so it can't get worse.`)}
- else if(sa&&sa.news&&pu<.5){v='Consider trimming';tone='mid';why.push('News tone has turned negative while the outlook is soft.')}
- else if(L.r>=.3&&pu<.5){v='Consider taking some profit';tone='mid';why.push(`You are up ${pct(L.r)} and momentum is fading. Selling part locks in some of the gain.`)}
- else if(pu>=.55&&rr>=1.1){why.push('Odds and reward-to-risk both favor holding.')}
- else{why.push('The signals are mixed, so there is no strong reason to change course.')}
- if(sa&&!(sa.news&&pu<.5))why.push(sa.news?'Watch the negative news tone (red alert on your portfolio).':'Social mood looks bearish (an estimate).');
- if(en&&en.days<=14)why.push(`Earnings are due in ${en.days} day${en.days===1?'':'s'} (${en.d}): expect a bigger move than usual either way.`);
- const conf=edge==null?'Low':edge>.06?'Higher':edge>.02?'Moderate':'Low';
- const confWhy=edge==null?'Not enough real history to test the model here.':`In walk-forward tests on real prices, the model's 1-month direction calls for ${{stocks:'stocks & ETFs',fut:'futures',crypto:'crypto',metal:'metals'}[grpOf(a)]||'this group'} were right ${(T.hit*100).toFixed(0)}% of the time, against ${(Math.max(base,1-base)*100).toFixed(0)}% for always guessing the common direction.`;
+ const pu=F.pUp,rr=F.rr,tr=F.f.trend||0,w=L.w||0;
+ why.push(`Model view for the next month: ${(pu*100).toFixed(0)}% chance of a gain, median ${pct(F.er)}, likely range ${fmtPx(F.p10)} to ${fmtPx(F.p90)} (10th to 90th percentile).`);
+ why.push(tr>.2?`The trend is up: the price is above its 50- and 200-day averages.`:tr<-.2?`The trend is down: the price is below its 50- and 200-day averages.`:`The trend is flat: the price sits near its 50- and 200-day averages.`);
+ if(L.r<=-.15&&tr<-.2){v='Consider selling';tone='bad';why.push(`It is down ${pct(-L.r).replace('+','')} from your cost and still in a downtrend. A common rule is to cut a loss at 15% to 20% before it grows.`)}
+ else if(w>.35){v='Consider trimming';tone='mid';why.push(`It is ${(w*100).toFixed(0)}% of your holdings. Trimming below about 25% limits how much one name can hurt you.`)}
+ else if(en&&en.days<=7&&w>.15){v='Consider trimming before earnings';tone='mid';why.push(`Earnings are due in ${en.days} day${en.days===1?'':'s'} and this is a large position (${(w*100).toFixed(0)}% of holdings). Report days can gap several percent overnight.`)}
+ else if(L.r>=.3&&tr<0){v='Consider taking some profit';tone='mid';why.push(`You are up ${pct(L.r)} and the trend is weakening. Selling part locks in some of the gain.`)}
+ else if(sa&&sa.news&&tr<0){v='Consider trimming';tone='mid';why.push('News tone has turned negative while the trend is down.')}
+ else{why.push(L.r<0?'The loss is within a normal range and nothing else calls for action, so holding is reasonable.':'Nothing calls for action, so holding is reasonable.')}
+ if(sa&&!(sa.news&&tr<0&&v==='Consider trimming'))why.push(sa.news?'Watch the negative news tone (red alert on your portfolio).':'Social mood looks bearish (an estimate based on price action).');
+ if(en&&en.days<=14&&!v.includes('earnings'))why.push(`Earnings are due in ${en.days} day${en.days===1?'':'s'} (${en.d}): expect a bigger move than usual either way.`);
+ const conf=F.edge.label;
+ const confWhy=edge==null?'Not enough real history to test the model here.':`In walk-forward tests on real prices, the model's trend-and-momentum direction calls over 1 month for ${{stocks:'stocks & ETFs',fut:'futures',crypto:'crypto',metal:'metals'}[grpOf(a)]||'this group'} were right ${(T.hit*100).toFixed(0)}% of the time, against ${(Math.max(base,1-base)*100).toFixed(0)}% for always guessing the common direction.`;
  return{v,tone,why,conf,confWhy,F}}
 function lotStory(L){const a=L.a;const m=mktRet(L.from,L.to);const own=m!=null?L.r-m:null;
  const mv=realMoves(a,L.from,4).filter(x=>x.d>=L.from&&x.d<=L.to).sort((p,q)=>Math.abs(q.r)-Math.abs(p.r)).slice(0,3);
@@ -1498,13 +1508,13 @@ function LotCard({L,closed,go,trade}){const a=L.a;const S=lotStory(L);const H=cl
   ${S.heads.length?html`<div class="rpt-k">Headlines about ${a.sym} since you bought</div><div class="news">${S.heads.slice(0,4).map(n=>html`<div class=${n.tone>0?'pos':n.tone<0?'neg':''}><${NewsLink} n=${{t:n.t,s:n.s,d:n.d,q:n.t,sym:a.sym,tag:'live',u:n.u,tone:n.tone}}/><div class="note">${n.s} · ${n.d}${n.tone?n.tone>0?' · good news':' · bad news':''}</div></div>`)}</div>`:''}
   ${S.evs.length?html`<div class="rpt-k">Market events in that time</div><ul class="newsl">${S.evs.map(e=>html`<li><b>${e.d}:</b> ${e.t}</li>`)}</ul>`:''}
   ${!S.heads.length&&!S.mv.length?html`<p class="note">No stored articles for these dates. <a href=${'https://www.google.com/search?tbm=nws&q='+encodeURIComponent(a.name+(a.cls==='crypto'?'':' stock'))} target="_blank" rel="noopener">Search the news ↗</a></p>`:''}
-  ${H?html`<div class=${'rpt-v '+H.tone}><div style=${{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap',alignItems:'center'}}><b style=${{fontSize:'16px'}}>${H.v}</b><span class="mut">Confidence: <b>${H.conf}</b></span></div><ul class="newsl" style=${{marginBottom:'4px'}}>${H.why.map(w=>html`<li>${w}</li>`)}</ul><div class="note">${H.confWhy}</div>
+  ${H?html`<div class=${'rpt-v '+H.tone}><div style=${{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap',alignItems:'center'}}><b style=${{fontSize:'16px'}}>${H.v}</b><span class="mut">Track record: <b>${H.conf}</b></span></div><ul class="newsl" style=${{marginBottom:'4px'}}>${H.why.map(w=>html`<li>${w}</li>`)}</ul><div class="note">${H.confWhy}</div>
    <div style=${{display:'flex',gap:'8px',marginTop:'8px'}}><button class="btn sm" onClick=${()=>trade(a,'sell')}>Sell</button><button class="btn sm" onClick=${()=>trade(a,'buy')}>Buy more</button><button class="btn sm" onClick=${()=>go(a)}>Open chart</button></div></div>`:''}
   ${closed?html`<div class="rpt-v ${since>0.02?'mid':since<-.02?'good':''}"><b>Since you sold:</b> ${a.sym} has moved <${Pct} v=${since}/> (now ${fmtPx(curPx(a))}). ${since<-.02?'Selling saved you money so far.':since>.02?'It has kept rising since, so holding would have paid more so far.':'About where you sold it.'}</div>`:''}
  </div>`}
 function Report({pf,go,trade}){const lots=useMemo(()=>pfLots(pf),[pf,LAST_CLOSE]);const sc=useMemo(()=>scorePf(pf,lots),[pf,lots]);
  if(!sc)return html`<div class="wrap" style=${{paddingTop:26}}><h1>How I'm doing</h1><div class="card"><p>No trades yet. Buy something with play money from any asset page, and this page will explain how each pick is doing and why.</p></div></div>`;
- const op=[...lots.open].sort((x,y)=>Math.abs(y.pl)-Math.abs(x.pl)),cl=[...lots.closed].reverse();
+ const tv=lots.open.reduce((s,l)=>s+l.v,0);lots.open.forEach(l=>l.w=tv?l.v/tv:0);const op=[...lots.open].sort((x,y)=>Math.abs(y.pl)-Math.abs(x.pl)),cl=[...lots.closed].reverse();
  return html`<div class="wrap" style=${{paddingTop:26}}>
   <div class="eyebrow">My stuff</div><h1 style=${{margin:'4px 0 14px'}}>How I'm doing</h1>
   <div class="card rpt-score"><${PerfRing} v=${sc.total} grade=${sc.grade}/>
@@ -1584,7 +1594,7 @@ function Mood({cls,live}){const ser=useMemo(()=>moodSeries(cls||'all',252),[cls,
    ${lo<50&&hi>50&&html`<line x1="0" x2=${W} y1=${ys(50)} y2=${ys(50)} stroke="var(--mut)" stroke-opacity=".5" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>`}<path d=${path} fill="none" stroke="var(--hi)" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
    <line x1=${xs(ci)} x2=${xs(ci)} y1="0" y2=${H} stroke="var(--ink)" stroke-opacity=".5" vector-effect="non-scaling-stroke"/><circle cx=${xs(ci)} cy=${ys(cur.val)} r="3" fill="var(--ink)"/></svg>
   <div class="note" style=${{display:'flex',justifyContent:'space-between'}}><span>1 year of mood (dashed = neutral 50) · hover or tap to rewind</span><button class="linkbtn" onClick=${()=>setOpen(!open)}>${open?'Hide':'What drives it'}</button></div>
-  ${open&&html`<div class="mood-comp">${bars.map(([l,g,v])=>html`<div><span>${Tm(l,g)}</span><div class="track"><div class="fill" style=${{width:(v*100).toFixed(0)+'%',background:v>=.5?'var(--up)':'var(--dn)'}}></div></div><b>${Math.round(v*100)}</b></div>`)}<p class="note">Mood = weighted blend of these five readings across ${cur.n} ${grp.toLowerCase()}. Switch the tab or the asset chips to see the mood of another market.</p></div>`}
+  ${open&&html`<div class="mood-comp">${bars.map(([l,g,v])=>html`<div><span>${Tm(l,g)}</span><div class="track"><div class="fill" style=${{width:(v*100).toFixed(0)+'%',background:v>=.5?'var(--up)':'var(--dn)'}}></div></div><b>${Math.round(v*100)}</b></div>`)}<p class="note">Mood = weighted blend of these five readings across ${cur.n} ${grp.toLowerCase()}. Switch the tab or the asset chips to see the mood of another market. Past readings (1W ago and earlier) are rebuilt from the price history, which has real closes only every few months before the last week, so treat the older points, and the Calm reading most of all, as estimates.</p></div>`}
  </div>`}
 function marketMood(){const s=moodSeries('all',1);const x=s[s.length-1]||{val:50,comp:{b200:.5}};return{val:x.val,br:x.comp.b200}}
 /* ---------- Opportunity Map: every asset as an orb; closer to the core = stronger score ---------- */
@@ -1635,7 +1645,7 @@ function DetailPanel({F,period,go,favs,toggleFav,pf,setPf,toast,openWhy}){const 
    <div style=${{display:'flex',gap:4}}><button class=${'ic star'+(favs.includes(a.id)?' on':'')} onClick=${()=>toggleFav(a.id)} aria-label="Toggle favorite">★</button><${ScoreRing} v=${F.score} size=${52}/></div></div>
   <div style=${{display:'flex',gap:12,alignItems:'baseline',margin:'8px 0 2px',flexWrap:'wrap'}}><span class="big num" style=${{fontSize:38}}>${fmtPx(F.px)}</span><${Chg} v=${day}/><span class="note">1 day</span>${period!=='1D'&&pr!=null?html`<${Chg} v=${pr}/><span class="note">past ${PLABEL[period]}</span>`:''}<span class="note" style=${{marginLeft:'auto'}}>${Tm('Forecast fan','fan')}</span></div>
   <${PriceChart} a=${a} data=${data} type="area" ind=${{}} height=${230} fc=${{n:hb,p10:F.p10,p50:F.p50,p90:F.p90,label:PLABEL[period]}} compact=${true} events=${realMoves(a,data[0].d,4).map((m,i)=>({...m,n:i+1,label:'Why it moved '+m.from+' to '+m.d}))} onEvent=${e=>openMove(a,e)}/>
-  <div class="kv" style=${{marginTop:10}}><div><span>${Tm('Expected ('+period+')','er')}</span><b class=${F.er>=0?'up':'dn'}>${pct(F.er)}</b></div><div><span>${Tm('Chance of gain','pup')}</span><b>${(F.pUp*100).toFixed(0)}%</b></div><div><span>${Tm('Reward : risk','rr')}</span><b class=${F.rr>=1.5?'up':F.rr>=.9?'':'dn'}>1 : ${F.rr.toFixed(2)}</b></div><div><span>${Tm('Risk','risklvl')}</span><b>${F.riskLvl}</b></div></div>
+  <div class="kv" style=${{marginTop:10}}><div><span>${Tm('Median change ('+period+')','er')}</span><b class=${F.er>=0?'up':'dn'}>${pct(F.er)}</b></div><div><span>${Tm('Chance of gain','pup')}</span><b>${(F.pUp*100).toFixed(0)}%</b></div><div><span>${Tm('Reward : risk','rr')}</span><b class=${F.rr>=1.5?'up':F.rr>=.9?'':'dn'}>${F.rr.toFixed(2)} : 1</b></div><div><span>${Tm('Risk','risklvl')}</span><b>${F.riskLvl}</b></div></div>
   <p class="verdict">${F.er>=.01?'Leaning up':F.er<=-.01?'Leaning down':'Flat'} · ${F.riskLvl.toLowerCase()} risk · ${F.pUp>=.6?'better than even':F.pUp>=.45?'close to a coin flip':'worse than even'} odds (${(F.pUp*100).toFixed(0)}%) for the next ${PLABEL[period]}</p>
   <${TrackRec} a=${a} h=${h} period=${period}/>
   <div class="eyebrow" style=${{marginTop:14}}>${Tm('Payoff','payoff')}: ${Tm('stop','stop')} vs ${Tm('target','target')}</div>
@@ -1651,7 +1661,7 @@ function DetailPanel({F,period,go,favs,toggleFav,pf,setPf,toast,openWhy}){const 
 function Discover({set,upd,go,favs,toggleFav,live,pf,setPf,toast,fixedCls,title}){
  const cls=fixedCls||set.cls;const pi=PERIODS.findIndex(p=>p[0]===set.period);const h=PERIODS[pi][1];const [why,setWhy]=useState(null);const [sort,setSort]=useState('score');const [selId,setSel]=useState(null);
  const all=useMemo(()=>UNIVERSE.filter(a=>inCls(a,cls)&&closesOf(a).length>Math.min(h,60)).map(a=>forecast(a,h,set.risk)),[set.period,cls,set.risk,live]);
- const rows=useMemo(()=>{let F=all;if(set.minRR)F=F.filter(f=>f.rr>=set.minRR);F=[...F].sort((x,y)=>y.rank-x.rank).slice(0,fixedCls?Math.max(set.topN,25):set.topN);if(sort!=='score')F=[...F].sort((x,y)=>sort==='rr'?y.rr-x.rr:sort==='er'?y.er-x.er:sort==='day'?dayChg(y.a)-dayChg(x.a):y.pUp-x.pUp);return F},[all,set.topN,set.minRR,sort,fixedCls]);
+ const rows=useMemo(()=>{let F=all;if(set.minRR)F=F.filter(f=>f.rr>=set.minRR);F=[...F].sort((x,y)=>y.rank-x.rank).slice(0,set.topN);if(sort!=='score')F=[...F].sort((x,y)=>sort==='rr'?y.rr-x.rr:sort==='er'?y.er-x.er:sort==='day'?dayChg(y.a)-dayChg(x.a):y.pUp-x.pUp);return F},[all,set.topN,set.minRR,sort,fixedCls]);
  const pick=id=>{setSel(id);if(innerWidth<1050)setTimeout(()=>document.querySelector('.side')?.scrollIntoView({behavior:'smooth'}),60)};
  const selF=rows.find(F=>F.a.id===selId)||all.find(F=>F.a.id===selId)||rows[0];
  const view=set.visual==='table'?'list':set.visual;
@@ -1660,7 +1670,7 @@ function Discover({set,upd,go,favs,toggleFav,live,pf,setPf,toast,fixedCls,title}
    <div class="ctl">
     <label>${Tm('Show','score')}<select value=${set.topN} onChange=${e=>upd({topN:+e.target.value})}>${[10,25,50].map(n=>html`<option value=${n}>Top ${n}</option>`)}</select></label>
     <label>${Tm('Risk profile','riskprof')}<select value=${set.risk} onChange=${e=>upd({risk:e.target.value})}><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="aggressive">Aggressive</option></select></label>
-    <label>${Tm('Min reward:risk','rr')}<select value=${set.minRR} onChange=${e=>upd({minRR:+e.target.value})}>${[0,.75,1,1.5,2].map(v=>html`<option value=${v}>${v?'1 : '+v:'Any'}</option>`)}</select></label>
+    <label>${Tm('Min reward:risk','rr')}<select value=${set.minRR} onChange=${e=>upd({minRR:+e.target.value})}>${[0,.75,1,1.5,2].map(v=>html`<option value=${v}>${v?v+' : 1':'Any'}</option>`)}</select></label>
    </div></div>
   <div class="grid hzgrid">
    <div class="card hz"><div class="lab"><span class="eyebrow">${Tm('Forecast horizon','horizon')} · slide to re-rank everything</span><b class="gtext">${PLABEL[set.period][0].toUpperCase()+PLABEL[set.period].slice(1)}</b></div>
@@ -1674,7 +1684,7 @@ function Discover({set,upd,go,favs,toggleFav,live,pf,setPf,toast,fixedCls,title}
    <div>
     <div style=${{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,flexWrap:'wrap',marginBottom:10}}>
      <div class="seg" role="group" aria-label="View">${[['map','Opportunity map','oppmap'],['list','Ranked list','score'],['bars','Forecast bars','pct'],['tree','Heatmap','heatmap'],['scatter','Risk vs return','scatter']].map(([k,l,g])=>html`<button class=${view===k?'on':''} onClick=${()=>upd({visual:k})}>${Tm(l,g)}</button>`)}</div>
-     ${view==='list'&&html`<label class="note">Sort <select value=${sort} onChange=${e=>setSort(e.target.value)} style=${{minHeight:34,padding:'5px 30px 5px 10px'}}><option value="score">Score</option><option value="er">Expected return</option><option value="rr">Reward:risk</option><option value="pUp">Chance of gain</option><option value="day">1-day move</option></select></label>`}
+     ${view==='list'&&html`<label class="note">Sort <select value=${sort} onChange=${e=>setSort(e.target.value)} style=${{minHeight:34,padding:'5px 30px 5px 10px'}}><option value="score">Score</option><option value="er">Median change</option><option value="rr">Reward:risk</option><option value="pUp">Chance of gain</option><option value="day">1-day move</option></select></label>`}
     </div>
     ${view==='map'?html`<div class="card" style=${{padding:10}}><${OppMap} all=${all} top=${rows} sel=${selF&&selF.a.id} onSel=${F=>pick(F.a.id)} h=${h}/>
       <div class="legend" style=${{padding:'4px 10px 6px'}}><span>Closer to the glowing core = higher ranked</span><span><i style=${{background:'#33e0a1'}}></i>gain expected</span><span><i style=${{background:'#ff5d7d'}}></i>loss expected</span><span>Bright, labeled orbs = your top ${rows.length}; size = confidence</span></div></div>`:
@@ -1686,7 +1696,7 @@ function Discover({set,upd,go,favs,toggleFav,live,pf,setPf,toast,fixedCls,title}
        <div class="r hs"><div class=${'num '+(F.er>=0?'up':'dn')} style=${{fontWeight:700}}>${pct(F.er)}</div><${RR} rr=${F.rr}/></div>
        <div class="hs"><${ScoreRing} v=${F.score} size=${42} stroke=${4}/></div>
        <button class=${'ic star'+(favs.includes(F.a.id)?' on':'')} aria-label="Favorite" onClick=${e=>{e.stopPropagation();toggleFav(F.a.id)}}>★</button></div>`)}</div>`:
-     html`<div class="card">${view==='bars'?html`<h3>Expected ${PLABEL[set.period]} return, with the likely range</h3><${D3Box} key="bars" label="Forecast bars" h=${Math.max(260,rows.length*26)} deps=${[rows]} draw=${(s,W,H)=>drawBars(s,W,H,rows,a=>setSel(a.id))}/>`:view==='tree'?html`<h3>Heatmap: size = score, colour = expected ${PLABEL[set.period]} return</h3><${D3Box} key="tree" label="Heatmap" h=${460} deps=${[rows]} draw=${(s,W,H)=>drawTree(s,W,H,rows,a=>setSel(a.id))}/>`:html`<h3>Risk vs expected ${PLABEL[set.period]} return · colour = reward:risk · size = confidence</h3><${D3Box} key="scatter" label="Risk return scatter" h=${460} deps=${[rows]} draw=${(s,W,H)=>drawScatter(s,W,H,rows,a=>setSel(a.id))}/>`}</div>`}
+     html`<div class="card">${view==='bars'?html`<h3>Median ${PLABEL[set.period]} change, with the likely range</h3><${D3Box} key="bars" label="Forecast bars" h=${Math.max(260,rows.length*26)} deps=${[rows]} draw=${(s,W,H)=>drawBars(s,W,H,rows,a=>setSel(a.id))}/>`:view==='tree'?html`<h3>Heatmap: size = score, colour = expected ${PLABEL[set.period]} return</h3><${D3Box} key="tree" label="Heatmap" h=${460} deps=${[rows]} draw=${(s,W,H)=>drawTree(s,W,H,rows,a=>setSel(a.id))}/>`:html`<h3>Risk vs median ${PLABEL[set.period]} change · colour = reward:risk · bigger dot = tested edge</h3><${D3Box} key="scatter" label="Risk return scatter" h=${460} deps=${[rows]} draw=${(s,W,H)=>drawScatter(s,W,H,rows,a=>setSel(a.id))}/>`}</div>`}
    </div>
    <div class="side">${selF&&html`<${DetailPanel} F=${selF} period=${set.period} go=${go} favs=${favs} toggleFav=${toggleFav} pf=${pf} setPf=${setPf} toast=${toast} openWhy=${setWhy}/>`}</div>
   </div>
@@ -1731,7 +1741,7 @@ function Help({onClose}){return html`<${Modal} onClose=${onClose}><div style=${{
   <li><div><b>Make it yours.</b> Star favorites, revisit recent searches, and change the theme or risk profile in Settings. Press / to jump to search.</div></li>
  </ol>
  <h3 style=${{marginTop:18}}>Reading the numbers</h3>
- <p class="note">Score (0 to 100) blends momentum, trend, RSI, MACD, regression drift, news and social tone, insider activity, analyst consensus and notable-investor moves, weighted for the horizon. Reward:risk = upside to the 80th-percentile target ÷ downside to a volatility-based stop. Chance of gain is the model's probability the price ends higher.</p></${Modal}>`}
+ <p class="note">Score (0 to 100) ranks assets by momentum, trend, RSI, MACD, regression drift, real headline tone and notable-investor positioning, weighted for the horizon. Median change and chance of gain are calibrated to the measured track record: where the signals have not beaten a simple guess, they lean on the long-run average. Reward:risk = the move up to the 80th-percentile target ÷ the move down to the 20th-percentile stop.</p></${Modal}>`}
 function Disclaimer({onClose}){return html`<${Modal} onClose=${onClose}><div style=${{display:'flex',justifyContent:'space-between'}}><h2>Disclaimer</h2><button class="ic" onClick=${onClose} aria-label="Close">✕</button></div>
  <p><b>Research and education only.</b> MarketLens gives general market information and simulated trading. It is not personalized investment, tax or legal advice and does not recommend buying or selling any asset.</p>
  <p><b>Forecasts.</b> Scores, targets and ranges are statistical estimates with no validated accuracy. Past performance does not predict future results. Losses can exceed the displayed stop, and you can lose your entire investment.</p>
