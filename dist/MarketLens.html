@@ -1603,7 +1603,7 @@ function OppMap({all,top,sel,onSel,h}){const ref=useRef(),tip=useRef(),pos=useRe
 
 /* ---------- inline trade ---------- */
 function InlineTrade({a,pf,setPf,toast}){const L=ledger(pf);const pos=L;const held=L.P[a.id]?.qty||0;const [side,setSide]=useState('buy');const [amt,setAmt]=useState(1000);const px=curPx(a);
- const t=amt>0?makeTrade(pf,a,side,{usd:+amt,px,held}):null;
+ const t=amt>0?makeTrade(pf,a,side,{usd:+amt,px,held}):null;const qty=t?t.qty:0;
  const err=!t?'Enter an amount':side==='sell'&&held<=0?'You don\'t own any':checkTrade(pf,t);
  const go=()=>{if(err||!t)return;const t2={...t,ts:Date.now()};if(checkTrade(pf,t2))return;setPf(addTrade(pf,t2));toast(`${side==='buy'?'Bought':'Sold'} ${fmtQty(t2.qty)} ${a.sym} at ${fmtPx(px)} for ${money(t2.amt)}`)};
  return html`<div class="trade"><div style=${{display:'flex',justifyContent:'space-between',alignItems:'center'}}><b>Paper trade</b><span class="note">${money(L.cash)} cash · own ${fmtQty(held)}</span></div>
