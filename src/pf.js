@@ -1,5 +1,5 @@
 /* average-cost basis for each sell, replayed in trade order like positions() */
-function sellBasis(trades){const P={};return trades.map(t=>{const p=P[t.id]||(P[t.id]={qty:0,cost:0});if(t.side==='buy'){p.cost+=t.qty*t.px;p.qty+=t.qty;return t}const avg=p.qty?p.cost/p.qty:null;p.cost-=(avg||0)*t.qty;p.qty-=t.qty;return{...t,_avg:avg,_pl:avg==null?null:t.qty*(t.px-avg)}})}
+function sellBasis(trades){const L=ledger({start:0,trades});return L.rows.map(r=>r.t.side==='sell'?{...r.t,_avg:r.avg,_pl:r.pl}:r.t)}
 /* ---------- Saving, performance, sharing and competition ---------- */
 const TODAY=new Date().toISOString().slice(0,10);
 const CLOUD={db:null,user:null,id:null,state:'local'}; // state: local | connecting | cloud | error
@@ -27,8 +27,8 @@ function isBt(t){if(t.bt)return true;if(!t.ts||t.ts<1e12)return false;const plac
 const livePf=pf=>({...pf,trades:pf.trades.filter(t=>!isBt(t))});
 function pfEquityAt(pf,d,last){const q={};let c=pf.start;for(const t of pf.trades){if(t.date>d)break;q[t.id]=(q[t.id]||0)+(t.side==='buy'?t.qty:-t.qty);c+=(t.side==='buy'?-1:1)*t.qty*t.px}
  let v=c;for(const id in q){const a=BY_ID[id];if(q[id]&&a)v+=q[id]*(last?curPxNow(a):priceAt(a,d))}return v}
-function pfCurve(pf){if(!pf.trades.length)return[];const st=nearIdx(pf.trades[0].date);const spy=BY_ID.SPY;const sc=genCloses(spy);const out=[];let ti=0;const q={};let c=pf.start,bq=0;
- for(let i=st;i<NDAYS;i++){const d=DATES[i];while(ti<pf.trades.length&&pf.trades[ti].date<=d){const t=pf.trades[ti];q[t.id]=(q[t.id]||0)+(t.side==='buy'?t.qty:-t.qty);c+=(t.side==='buy'?-1:1)*t.qty*t.px;bq+=(t.side==='buy'?1:-1)*t.qty*t.px/sc[i];ti++}
+function pfCurve(pf){if(!pf.trades.length)return[];const TR=ledgerOrder(pf.trades);const st=nearIdx(TR[0].date);const spy=BY_ID.SPY;const sc=genCloses(spy);const out=[];let ti=0;const q={};let c=pf.start,bq=0;
+ for(let i=st;i<NDAYS;i++){const d=DATES[i];while(ti<TR.length&&(TR[ti].date<=d||i===NDAYS-1)){const t=TR[ti];const cc=tCash(t);q[t.id]=(q[t.id]||0)+(t.side==='buy'?t.qty:-t.qty);c=C2(c+(t.side==='buy'?-cc:cc));bq+=(t.side==='buy'?1:-1)*cc/sc[i];ti++}
   let v=c;for(const id in q){const a=BY_ID[id];if(q[id]&&a)v+=q[id]*(i===NDAYS-1?curPxNow(a):priceAt(a,d))}out.push({d,t:new Date(d+'T12:00:00'),v,b:c+bq*sc[i]})}
  // check-ins recorded after the snapshot date (live prices)
  const snaps=pf.snaps||{};Object.keys(snaps).filter(d=>d>LAST_CLOSE).sort().forEach(d=>{const l=out[out.length-1];out.push({d,t:new Date(d+'T12:00:00'),v:snaps[d],b:l?l.b:pf.start})});
@@ -49,8 +49,8 @@ function parseImport(txt){let j;try{j=JSON.parse(txt)}catch(e){throw new Error('
  return{name:String(j.name||'Imported player').slice(0,40),exported:String(j.exported||'').slice(0,25),pf:{start:+j.pf.start||100000,trades}}}
 async function saveFile(name,text){try{if(window.claude&&window.claude.use){const dl=await window.claude.use('downloads');if(dl){await dl.save({filename:name,data:text});return'saved'}}}catch(e){if(String(e).match(/declin|cancel|abort/i))return'declined'}
  try{const b=new Blob([text],{type:'application/json'});const u=URL.createObjectURL(b);const el=document.createElement('a');el.href=u;el.download=name;document.body.appendChild(el);el.click();el.remove();setTimeout(()=>URL.revokeObjectURL(u),3000);return'saved'}catch(e){return'failed'}}
-function validCopy(mine,theirs){const all=[...mine.trades,...theirs.trades.map(t=>({...t,ts:(t.ts||0)+1}))].sort((x,y)=>x.date<y.date?-1:x.date>y.date?1:x.ts-y.ts);
- const q={};let c=mine.start;for(const t of all){q[t.id]=(q[t.id]||0)+(t.side==='buy'?t.qty:-t.qty);c+=(t.side==='buy'?-1:1)*t.qty*t.px;if(c<-1e-6)return{ok:false,why:'Not enough play cash on '+t.date+' to copy all of their trades.'};if(q[t.id]<-1e-9)return{ok:false,why:'Their sells of '+t.id+' would exceed holdings.'}}
+function validCopy(mine,theirs){const all=ledgerOrder([...mine.trades,...theirs.trades.map(t=>({...t,ts:(t.ts||0)+1}))]);const L=ledger({start:mine.start,trades:all});
+ if(!L.ok){const e=L.errs[0];return{ok:false,why:e.why==='cash'?'Not enough play cash on '+e.t.date+' to copy all of their trades.':'Their sells of '+(BY_ID[e.t.id]?.sym||e.t.id)+' would exceed holdings.'}}
  return{ok:true,trades:all}}
 
 /* ---- charts ---- */

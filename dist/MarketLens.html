@@ -513,6 +513,37 @@ function srcOf(a){return a.liveSeries?{tag:'live',t:a.liveSrc}:a.Y?{tag:'real',t
 const PULSE=[['S&P 500','7,066.17',-.0316,'recap'],['Nasdaq','23,587.96',-.0248,'recap'],['Dow','48,998.91',-.0348,'recap'],['Russell 2000','2,646.16',-.0457,'recap'],['VIX','23.25',.073,'recap'],['10Y yield','4.90%',null,'recap'],['Gold','$3,730',-.017,'recap'],['WTI crude','$76.96',-.074,'recap'],['Bitcoin','$46,934',.015,'recap'],['Dollar (DXY)','105.49',.005,'recap']];
 const CATALYSTS=[['Mon Dec 14','Oracle Q2 earnings (after close)'],['Tue Dec 15','November PPI; General Mills earnings'],['Wed Dec 16','Retail sales, industrial production; FedEx, Jabil, Nike earnings'],['Thu Dec 17','ECB and Bank of England decisions; Accenture and Micron earnings'],['Fri Dec 18','Quarterly options expiration and S&P 500 rebalance']];
 
+/* ---------- Play-money ledger: the one source of truth for cash and holdings ----------
+   Every view and every check calls ledger(). Cash is kept in whole cents, so the cash a person
+   sees is exactly the cash they can spend. Trades replay in one fixed order: date, then time placed. */
+const QEPS=1e-9;
+const C2=x=>Math.round(x*100)/100;
+function tCash(t){return t.amt!=null&&isFinite(t.amt)?C2(t.amt):C2(t.qty*t.px)}
+function ledgerOrder(trades){return(trades||[]).map((t,i)=>[t,i]).sort((x,y)=>x[0].date<y[0].date?-1:x[0].date>y[0].date?1:((x[0].ts||0)-(y[0].ts||0))||x[1]-y[1]).map(x=>x[0])}
+function ledger(pf){const P={};let cents=Math.round((+pf.start||0)*100);const errs=[];const order=ledgerOrder(pf.trades);const rows=[];
+ for(const t of order){const p=P[t.id]||(P[t.id]={qty:0,cost:0,real:0,first:null});const c=Math.round(tCash(t)*100);
+  if(t.side==='buy'){if(p.qty<=QEPS){p.qty=0;p.cost=0;p.first=t.date}p.qty+=t.qty;p.cost+=c/100;cents-=c;if(cents<0)errs.push({t,why:'cash',short:-cents/100});rows.push({t,avg:null,pl:null,cash:cents/100})}
+  else{if(t.qty>p.qty*(1+1e-9)+QEPS)errs.push({t,why:'qty',held:p.qty});const avg=p.qty>QEPS?p.cost/p.qty:t.px;const pl=c/100-avg*t.qty;p.real+=pl;p.cost-=avg*t.qty;p.qty-=t.qty;cents+=c;
+   if(p.qty<=QEPS*Math.max(1,t.qty)){p.qty=0;p.cost=0}rows.push({t,avg,pl,cash:cents/100})}}
+ return{P,cash:cents/100,order,rows,errs,ok:!errs.length}}
+function positions(pf){return ledger(pf)}
+function lastTradeDate(pf){let d='';for(const t of pf.trades||[])if(t.date>d)d=t.date;return d}
+/* build a trade the same way everywhere; live trades are dated so they always sort after every earlier trade */
+function makeTrade(pf,a,side,{qty,usd,px,date,held}){const live=!date;const d=live?(lastTradeDate(pf)>LAST_CLOSE?lastTradeDate(pf):LAST_CLOSE):date;
+ let q,amt;if(usd!=null){amt=C2(usd);q=amt/px}else{q=+qty;amt=C2(q*px)}
+ if(side==='sell'&&held>0&&(q>=held*(1-1e-6)||(usd!=null&&amt>=C2(held*px)-0.005))){q=held;amt=C2(held*px)}
+ return{id:a.id,side,qty:q,px,amt,date:d,ts:Date.now(),...(live?{}:{bt:true})}}
+/* the single check: replay the whole ledger with the new trade in it */
+function checkTrade(pf,t){if(!(t.qty>0)||!(t.px>0)||!(t.amt>=0.01))return'Enter an amount of at least one cent.';
+ const a=BY_ID[t.id];if(a&&a.ipoDate&&t.date<a.ipoDate)return'Not listed yet on that date.';
+ const L=ledger({...pf,trades:[...(pf.trades||[]),t]});if(L.ok)return null;const e=L.errs[0];
+ if(e.why==='cash')return e.t===t?'Not enough play cash: this needs '+money(t.amt)+' and you have '+money(ledgerCashBefore(pf,t))+(t.bt?' on '+t.date:'')+'.':'Not enough play cash on '+e.t.date+': this backdated trade would leave a later trade without the cash it used.';
+ if(e.why==='qty')return e.t===t?'You only hold '+fmtQty(e.held)+' '+(a?a.sym:t.id)+(t.bt?' on '+t.date:'')+'.':'This backdated trade would leave a later sell of '+(BY_ID[e.t.id]?.sym||e.t.id)+' on '+e.t.date+' without enough units.';
+ return'That trade is not possible.'}
+function ledgerCashBefore(pf,t){const L=ledger({...pf,trades:(pf.trades||[]).filter(x=>x.date<t.date||(x.date===t.date&&(x.ts||0)<=t.ts))});return L.cash}
+function fmtQty(q){return q.toFixed(q<1?6:4).replace(/\.?0+$/,'')||'0'}
+function addTrade(pf,t){return{...pf,trades:ledgerOrder([...(pf.trades||[]),t])}}
+
 /* ===== MarketLens UI (React + htm + D3) ===== */
 const {useState,useEffect,useRef,useMemo,useCallback}=React;
 const html=htm.bind(React.createElement);
@@ -759,17 +790,17 @@ function Investors({go}){return html`<div class="wrap" style=${{paddingTop:26}}>
 /* ---------- Paper trading ---------- */
 function priceAt(a,d){if(a.liveSeries){const s=a.liveSeries;let p=s[0].c;for(const x of s){if(x.d>d)break;p=x.c}return p}const c=genCloses(a);let i=nearIdx(d);if(DATES[i]>d)i--;i=Math.max(i,a._start||0);return c[i]}
 function curPx(a){return a.live?.px||(a.liveSeries?a.liveSeries[a.liveSeries.length-1].c:genCloses(a)[NDAYS-1])}
-function positions(pf){const P={};let cash=pf.start;for(const t of pf.trades){const p=P[t.id]||(P[t.id]={qty:0,cost:0,real:0});if(t.side==='buy'){p.cost+=t.qty*t.px;p.qty+=t.qty;cash-=t.qty*t.px}else{const avg=p.qty?p.cost/p.qty:0;p.real+=t.qty*(t.px-avg);p.cost-=avg*t.qty;p.qty-=t.qty;cash+=t.qty*t.px}}return{P,cash}}
-function TradeModal({a,side,pf,setPf,onClose,toast}){const pos=positions(pf);const held=pos.P[a.id]?.qty||0;const [date,setDate]=useState(LAST_CLOSE);const [mode,setMode]=useState(side==='buy'?'usd':'qty');const [amt,setAmt]=useState(side==='buy'?1000:+held.toFixed(6));
- const today=date>=LAST_CLOSE;const px=today?curPx(a):priceAt(a,date);const qty=mode==='usd'?amt/px:+amt;const cost=qty*px;const pastCash=positions({...pf,trades:pf.trades.filter(t=>t.date<=date)}).cash;
- const err=!(qty>0)?'Enter an amount.':side==='buy'&&cost>Math.min(pos.cash,pastCash)+1e-6?'Not enough play cash.':side==='sell'&&qty>held+1e-9?'You hold '+held.toFixed(4)+'.':side==='sell'&&!today&&qty>(positions({...pf,trades:pf.trades.filter(t=>t.date<=date)}).P[a.id]?.qty||0)+1e-9?'You did not own that many '+a.sym+' on '+date+'. Pick a later date.':a.ipoDate&&date<a.ipoDate?'Not listed yet on that date.':null;
+/* positions() lives in ledger.js */
+function TradeModal({a,side,pf,setPf,onClose,toast}){const L=ledger(pf);const held=L.P[a.id]?.qty||0;const [date,setDate]=useState(null);const live=!date;const px=live?curPx(a):priceAt(a,date);const [mode,setMode]=useState(side==='buy'?'usd':'qty');const [amt,setAmt]=useState(side==='buy'?Math.min(1000,L.cash):+held.toFixed(6));
+ const t=amt>0?makeTrade(pf,a,side,mode==='usd'?{usd:+amt,px,date,held}:{qty:+amt,px,date,held}):null;const qty=t?t.qty:0,cost=t?t.amt:0;
+ const err=!t?'Enter an amount.':checkTrade(pf,t);
  const F=forecast(a,21);
- const go=()=>{if(err)return;setPf({...pf,trades:[...pf.trades,{id:a.id,side,qty,px,date:today?LAST_CLOSE:date,ts:Date.now(),...(today?{}:{bt:true})}].sort((x,y)=>x.date<y.date?-1:x.date>y.date?1:x.ts-y.ts)});toast(`${side==='buy'?'Bought':'Sold'} ${qty.toFixed(qty<1?6:2)} ${a.sym} at ${fmtPx(px)}`);onClose()};
- return html`<${Modal} onClose=${onClose}><h2>${side==='buy'?'Buy':'Sell'} ${a.sym} with play money</h2><p class="mut">${a.name} · price ${fmtPx(px)} ${today?'(latest)':'(close on '+date+')'} · cash ${money(pos.cash)} · you hold ${held.toFixed(held<1?6:2)}</p>
+ const go=()=>{if(err||!t)return;const t2={...t,ts:Date.now()};if(checkTrade(pf,t2))return;setPf(addTrade(pf,t2));toast(`${side==='buy'?'Bought':'Sold'} ${fmtQty(t2.qty)} ${a.sym} at ${fmtPx(px)} for ${money(t2.amt)}`);onClose()};
+ return html`<${Modal} onClose=${onClose}><h2>${side==='buy'?'Buy':'Sell'} ${a.sym} with play money</h2><p class="mut">${a.name} · price ${fmtPx(px)} ${live?'(latest)':'(close on '+date+')'} · cash ${money(L.cash)} · you hold ${fmtQty(held)}</p>
   <div class="ctl"><label>Amount in<select value=${mode} onChange=${e=>{const m2=e.target.value;if(m2!==mode){setAmt(m2==='qty'?+(amt/px).toFixed(6):+(amt*px).toFixed(2));setMode(m2)}}}><option value="usd">Dollars</option><option value="qty">Units</option></select></label><label>${mode==='usd'?'Dollars':'Units'}<input type="number" min="0" step="any" value=${amt} onInput=${e=>setAmt(+e.target.value)}/></label>
-   <label>${Tm('Trade date (backtest)','backtest')}<input type="date" min=${DATES[a._start||0]} max=${LAST_CLOSE} value=${date} onInput=${e=>setDate(e.target.value||LAST_CLOSE)}/></label></div>
-  <div class="mood-back" style=${{marginTop:4}}><span class="note" style=${{alignSelf:'center'}}>Trade as of:</span>${[['Latest',0],['1W ago',5],['1M ago',21],['3M ago',63],['6M ago',126],['1Y ago',252]].map(([l,k])=>{const d=DATES[NDAYS-1-k]||LAST_CLOSE;return html`<button class=${date===(k?d:LAST_CLOSE)?'on':''} onClick=${()=>setDate(k?d:LAST_CLOSE)}>${l}</button>`})}${side==='sell'&&held>0&&html`<button onClick=${()=>{setMode('qty');setAmt(+held.toFixed(6))}}>Sell all</button>`}</div>
-  <p>${qty>0?html`${qty.toFixed(qty<1?6:4)} units ≈ <b>${money(cost)}</b>`:''}</p>
+   <label>${Tm('Trade date (backtest)','backtest')}<input type="date" min=${DATES[a._start||0]} max=${LAST_CLOSE} value=${date||LAST_CLOSE} onInput=${e=>{const v=e.target.value;setDate(!v||v>=LAST_CLOSE?null:v)}}/></label></div>
+  <div class="mood-back" style=${{marginTop:4}}><span class="note" style=${{alignSelf:'center'}}>Trade as of:</span>${[['Latest',0],['1W ago',5],['1M ago',21],['3M ago',63],['6M ago',126],['1Y ago',252]].map(([l,k])=>{const d=DATES[NDAYS-1-k]||LAST_CLOSE;return html`<button class=${(k?date===d:live)?'on':''} onClick=${()=>setDate(k&&d<LAST_CLOSE?d:null)}>${l}</button>`})}${side==='sell'&&held>0&&html`<button onClick=${()=>{setMode('qty');setAmt(held)}}>Sell all</button>`}${side==='buy'&&L.cash>0&&html`<button onClick=${()=>{setMode('usd');setAmt(L.cash)}}>All cash</button>`}</div>
+  <p>${qty>0?html`${fmtQty(qty)} units = <b>${money(cost)}</b>${side==='buy'?html` <span class="mut">· cash after: ${money(C2(L.cash-cost))}</span>`:''}`:''}</p>
   <p class="note">1-month model view: ${pct(F.er)} expected, reward:risk 1 : ${F.rr.toFixed(2)}, suggested stop ${fmtPx(F.stop)}, target ${fmtPx(F.target)}.</p>
   ${err&&html`<p class="dn">${err}</p>`}
   <div style=${{display:'flex',gap:8}}><button class="btn pri" disabled=${!!err} onClick=${go}>Confirm ${side}</button><button class="btn" onClick=${onClose}>Cancel</button></div>
@@ -1248,7 +1279,7 @@ function WhoOwns({a,go}){const hs=holdersOf(a.id);const c=COT[a.id];if(!hs.lengt
   ${c?html`<div style=${{marginTop:hs.length?10:0}}><${COTTable} ids=${[a.id]} go=${go}/><div class="note">${cotSignal(a.id).note}. <a href=${COT_SRC.u} target="_blank" rel="noopener">CFTC</a></div></div>`:''}</div>`}
 
 /* average-cost basis for each sell, replayed in trade order like positions() */
-function sellBasis(trades){const P={};return trades.map(t=>{const p=P[t.id]||(P[t.id]={qty:0,cost:0});if(t.side==='buy'){p.cost+=t.qty*t.px;p.qty+=t.qty;return t}const avg=p.qty?p.cost/p.qty:null;p.cost-=(avg||0)*t.qty;p.qty-=t.qty;return{...t,_avg:avg,_pl:avg==null?null:t.qty*(t.px-avg)}})}
+function sellBasis(trades){const L=ledger({start:0,trades});return L.rows.map(r=>r.t.side==='sell'?{...r.t,_avg:r.avg,_pl:r.pl}:r.t)}
 /* ---------- Saving, performance, sharing and competition ---------- */
 const TODAY=new Date().toISOString().slice(0,10);
 const CLOUD={db:null,user:null,id:null,state:'local'}; // state: local | connecting | cloud | error
@@ -1276,8 +1307,8 @@ function isBt(t){if(t.bt)return true;if(!t.ts||t.ts<1e12)return false;const plac
 const livePf=pf=>({...pf,trades:pf.trades.filter(t=>!isBt(t))});
 function pfEquityAt(pf,d,last){const q={};let c=pf.start;for(const t of pf.trades){if(t.date>d)break;q[t.id]=(q[t.id]||0)+(t.side==='buy'?t.qty:-t.qty);c+=(t.side==='buy'?-1:1)*t.qty*t.px}
  let v=c;for(const id in q){const a=BY_ID[id];if(q[id]&&a)v+=q[id]*(last?curPxNow(a):priceAt(a,d))}return v}
-function pfCurve(pf){if(!pf.trades.length)return[];const st=nearIdx(pf.trades[0].date);const spy=BY_ID.SPY;const sc=genCloses(spy);const out=[];let ti=0;const q={};let c=pf.start,bq=0;
- for(let i=st;i<NDAYS;i++){const d=DATES[i];while(ti<pf.trades.length&&pf.trades[ti].date<=d){const t=pf.trades[ti];q[t.id]=(q[t.id]||0)+(t.side==='buy'?t.qty:-t.qty);c+=(t.side==='buy'?-1:1)*t.qty*t.px;bq+=(t.side==='buy'?1:-1)*t.qty*t.px/sc[i];ti++}
+function pfCurve(pf){if(!pf.trades.length)return[];const TR=ledgerOrder(pf.trades);const st=nearIdx(TR[0].date);const spy=BY_ID.SPY;const sc=genCloses(spy);const out=[];let ti=0;const q={};let c=pf.start,bq=0;
+ for(let i=st;i<NDAYS;i++){const d=DATES[i];while(ti<TR.length&&(TR[ti].date<=d||i===NDAYS-1)){const t=TR[ti];const cc=tCash(t);q[t.id]=(q[t.id]||0)+(t.side==='buy'?t.qty:-t.qty);c=C2(c+(t.side==='buy'?-cc:cc));bq+=(t.side==='buy'?1:-1)*cc/sc[i];ti++}
   let v=c;for(const id in q){const a=BY_ID[id];if(q[id]&&a)v+=q[id]*(i===NDAYS-1?curPxNow(a):priceAt(a,d))}out.push({d,t:new Date(d+'T12:00:00'),v,b:c+bq*sc[i]})}
  // check-ins recorded after the snapshot date (live prices)
  const snaps=pf.snaps||{};Object.keys(snaps).filter(d=>d>LAST_CLOSE).sort().forEach(d=>{const l=out[out.length-1];out.push({d,t:new Date(d+'T12:00:00'),v:snaps[d],b:l?l.b:pf.start})});
@@ -1298,8 +1329,8 @@ function parseImport(txt){let j;try{j=JSON.parse(txt)}catch(e){throw new Error('
  return{name:String(j.name||'Imported player').slice(0,40),exported:String(j.exported||'').slice(0,25),pf:{start:+j.pf.start||100000,trades}}}
 async function saveFile(name,text){try{if(window.claude&&window.claude.use){const dl=await window.claude.use('downloads');if(dl){await dl.save({filename:name,data:text});return'saved'}}}catch(e){if(String(e).match(/declin|cancel|abort/i))return'declined'}
  try{const b=new Blob([text],{type:'application/json'});const u=URL.createObjectURL(b);const el=document.createElement('a');el.href=u;el.download=name;document.body.appendChild(el);el.click();el.remove();setTimeout(()=>URL.revokeObjectURL(u),3000);return'saved'}catch(e){return'failed'}}
-function validCopy(mine,theirs){const all=[...mine.trades,...theirs.trades.map(t=>({...t,ts:(t.ts||0)+1}))].sort((x,y)=>x.date<y.date?-1:x.date>y.date?1:x.ts-y.ts);
- const q={};let c=mine.start;for(const t of all){q[t.id]=(q[t.id]||0)+(t.side==='buy'?t.qty:-t.qty);c+=(t.side==='buy'?-1:1)*t.qty*t.px;if(c<-1e-6)return{ok:false,why:'Not enough play cash on '+t.date+' to copy all of their trades.'};if(q[t.id]<-1e-9)return{ok:false,why:'Their sells of '+t.id+' would exceed holdings.'}}
+function validCopy(mine,theirs){const all=ledgerOrder([...mine.trades,...theirs.trades.map(t=>({...t,ts:(t.ts||0)+1}))]);const L=ledger({start:mine.start,trades:all});
+ if(!L.ok){const e=L.errs[0];return{ok:false,why:e.why==='cash'?'Not enough play cash on '+e.t.date+' to copy all of their trades.':'Their sells of '+(BY_ID[e.t.id]?.sym||e.t.id)+' would exceed holdings.'}}
  return{ok:true,trades:all}}
 
 /* ---- charts ---- */
@@ -1399,9 +1430,9 @@ function MyMenu({route}){const [o,setO]=useState(false);const ref=useRef();useEf
 
 /* ---------- "How I'm doing": per-position story, hold/sell view, performance score ---------- */
 function pfLots(pf){const P={};const closed=[];
- for(const t of pf.trades||[]){const a=BY_ID[t.id];if(!a)continue;const p=P[t.id]||(P[t.id]={id:t.id,qty:0,cost:0,first:null,bt:false});
-  if(t.side==='buy'){if(p.qty<=1e-9){p.first=t.date;p.cost=0;p.qty=0}p.cost+=t.qty*t.px;p.qty+=t.qty;if(isBt(t))p.bt=true}
-  else{const avg=p.qty>0?p.cost/p.qty:t.px;closed.push({id:t.id,a,from:p.first||t.date,to:t.date,qty:t.qty,avg,px:t.px,pl:t.qty*(t.px-avg),r:t.px/avg-1,bt:isBt(t)||p.bt});p.cost-=avg*t.qty;p.qty-=t.qty;if(p.qty<1e-9){p.qty=0;p.cost=0}}}
+ for(const t of ledgerOrder(pf.trades)){const a=BY_ID[t.id];if(!a)continue;const p=P[t.id]||(P[t.id]={id:t.id,qty:0,cost:0,first:null,bt:false});
+  if(t.side==='buy'){if(p.qty<=1e-9){p.first=t.date;p.cost=0;p.qty=0}p.cost+=tCash(t);p.qty+=t.qty;if(isBt(t))p.bt=true}
+  else{const avg=p.qty>0?p.cost/p.qty:t.px;closed.push({id:t.id,a,from:p.first||t.date,to:t.date,qty:t.qty,avg,px:t.px,pl:tCash(t)-avg*t.qty,r:t.px/avg-1,bt:isBt(t)||p.bt});p.cost-=avg*t.qty;p.qty-=t.qty;if(p.qty<1e-9){p.qty=0;p.cost=0}}}
  const open=Object.values(P).filter(p=>p.qty>1e-9).map(p=>{const a=BY_ID[p.id];const px=curPx(a);const avg=p.cost/p.qty;return{id:p.id,a,from:p.first,to:LAST_CLOSE,qty:p.qty,avg,px,v:p.qty*px,pl:p.qty*(px-avg),r:px/avg-1,bt:p.bt}});
  return{open,closed}}
 function mktRet(from,to){const s=BY_ID.SPY;if(!s||!from)return null;const p0=priceAt(s,from),p1=to>=LAST_CLOSE?curPx(s):priceAt(s,to);return p0>0?p1/p0-1:null}
@@ -1571,11 +1602,12 @@ function OppMap({all,top,sel,onSel,h}){const ref=useRef(),tip=useRef(),pos=useRe
  return html`<div class="chartbox"><svg ref=${ref} width="100%" role="img" aria-label="Opportunity map of all assets"></svg><div class="tip" ref=${tip} style=${{display:'none'}}></div></div>`}
 
 /* ---------- inline trade ---------- */
-function InlineTrade({a,pf,setPf,toast}){const pos=positions(pf);const held=pos.P[a.id]?.qty||0;const [side,setSide]=useState('buy');const [amt,setAmt]=useState(1000);const px=curPx(a);const qty=side==='buy'?amt/px:Math.min(held,amt/px);
- const err=!(amt>0)?'Enter an amount':side==='buy'&&amt>pos.cash+1e-6?'Not enough play cash':side==='sell'&&held<=0?'You don\'t own any':null;
- const go=()=>{if(err)return;const q=side==='sell'&&amt/px>=held*.999?held:qty;setPf({...pf,trades:[...pf.trades,{id:a.id,side,qty:q,px,date:LAST_CLOSE,ts:Date.now()}]});toast(`${side==='buy'?'Bought':'Sold'} ${q.toFixed(q<1?6:3)} ${a.sym} at ${fmtPx(px)}`)};
- return html`<div class="trade"><div style=${{display:'flex',justifyContent:'space-between',alignItems:'center'}}><b>Paper trade</b><span class="note">${money(pos.cash)} cash · own ${held.toFixed(held<1?4:2)}</span></div>
-  <div class="seg" style=${{width:'100%'}}><button style=${{flex:1}} class=${side==='buy'?'on':''} onClick=${()=>setSide('buy')}>Buy</button><button style=${{flex:1}} class=${side==='sell'?'on':''} onClick=${()=>{setSide('sell');setAmt(Math.round(held*px*100)/100)}}>Sell</button></div>
+function InlineTrade({a,pf,setPf,toast}){const L=ledger(pf);const pos=L;const held=L.P[a.id]?.qty||0;const [side,setSide]=useState('buy');const [amt,setAmt]=useState(1000);const px=curPx(a);
+ const t=amt>0?makeTrade(pf,a,side,{usd:+amt,px,held}):null;
+ const err=!t?'Enter an amount':side==='sell'&&held<=0?'You don\'t own any':checkTrade(pf,t);
+ const go=()=>{if(err||!t)return;const t2={...t,ts:Date.now()};if(checkTrade(pf,t2))return;setPf(addTrade(pf,t2));toast(`${side==='buy'?'Bought':'Sold'} ${fmtQty(t2.qty)} ${a.sym} at ${fmtPx(px)} for ${money(t2.amt)}`)};
+ return html`<div class="trade"><div style=${{display:'flex',justifyContent:'space-between',alignItems:'center'}}><b>Paper trade</b><span class="note">${money(L.cash)} cash · own ${fmtQty(held)}</span></div>
+  <div class="seg" style=${{width:'100%'}}><button style=${{flex:1}} class=${side==='buy'?'on':''} onClick=${()=>setSide('buy')}>Buy</button><button style=${{flex:1}} class=${side==='sell'?'on':''} onClick=${()=>{setSide('sell');setAmt(C2(held*px))}}>Sell</button></div>
   <div style=${{display:'flex',gap:8,alignItems:'center'}}><input type="number" min="0" step="any" aria-label="Dollar amount" value=${amt} onInput=${e=>setAmt(+e.target.value)} style=${{flex:1}}/>${[500,1000,5000].map(v=>html`<button class="btn sm" onClick=${()=>setAmt(v)}>$${v>=1000?v/1000+'k':v}</button>`)}</div>
   <button class=${'btn '+(side==='buy'?'pri':'sell')} disabled=${!!err} onClick=${go}>${err||`${side==='buy'?'Buy':'Sell'} ${qty.toFixed(qty<1?5:2)} ${a.sym} · ${money(amt)}`}</button>
   <span class="note">Fills at the displayed price, no fees. Backdate trades from the full analysis page.</span></div>`}

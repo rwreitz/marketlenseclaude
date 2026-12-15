@@ -1,8 +1,8 @@
 /* ---------- "How I'm doing": per-position story, hold/sell view, performance score ---------- */
 function pfLots(pf){const P={};const closed=[];
- for(const t of pf.trades||[]){const a=BY_ID[t.id];if(!a)continue;const p=P[t.id]||(P[t.id]={id:t.id,qty:0,cost:0,first:null,bt:false});
-  if(t.side==='buy'){if(p.qty<=1e-9){p.first=t.date;p.cost=0;p.qty=0}p.cost+=t.qty*t.px;p.qty+=t.qty;if(isBt(t))p.bt=true}
-  else{const avg=p.qty>0?p.cost/p.qty:t.px;closed.push({id:t.id,a,from:p.first||t.date,to:t.date,qty:t.qty,avg,px:t.px,pl:t.qty*(t.px-avg),r:t.px/avg-1,bt:isBt(t)||p.bt});p.cost-=avg*t.qty;p.qty-=t.qty;if(p.qty<1e-9){p.qty=0;p.cost=0}}}
+ for(const t of ledgerOrder(pf.trades)){const a=BY_ID[t.id];if(!a)continue;const p=P[t.id]||(P[t.id]={id:t.id,qty:0,cost:0,first:null,bt:false});
+  if(t.side==='buy'){if(p.qty<=1e-9){p.first=t.date;p.cost=0;p.qty=0}p.cost+=tCash(t);p.qty+=t.qty;if(isBt(t))p.bt=true}
+  else{const avg=p.qty>0?p.cost/p.qty:t.px;closed.push({id:t.id,a,from:p.first||t.date,to:t.date,qty:t.qty,avg,px:t.px,pl:tCash(t)-avg*t.qty,r:t.px/avg-1,bt:isBt(t)||p.bt});p.cost-=avg*t.qty;p.qty-=t.qty;if(p.qty<1e-9){p.qty=0;p.cost=0}}}
  const open=Object.values(P).filter(p=>p.qty>1e-9).map(p=>{const a=BY_ID[p.id];const px=curPx(a);const avg=p.cost/p.qty;return{id:p.id,a,from:p.first,to:LAST_CLOSE,qty:p.qty,avg,px,v:p.qty*px,pl:p.qty*(px-avg),r:px/avg-1,bt:p.bt}});
  return{open,closed}}
 function mktRet(from,to){const s=BY_ID.SPY;if(!s||!from)return null;const p0=priceAt(s,from),p1=to>=LAST_CLOSE?curPx(s):priceAt(s,to);return p0>0?p1/p0-1:null}
